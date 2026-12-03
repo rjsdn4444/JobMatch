@@ -1,0 +1,77 @@
+import Foundation
+
+/// 수집 조건 설정. 수집은 Mac에서만 하므로 기기별 UserDefaults에 둔다.
+nonisolated enum SearchSettings {
+    static let keywordsKey = "search.keywords"
+    static let regionCodesKey = "search.regionCodes"
+    static let maxResultsKey = "search.maxResultsPerKeyword"
+    static let lastCollectedAtKey = "collect.lastCollectedAt"
+
+    static let defaultMaxResults = 110
+    /// 처음 수집하거나 조건이 바뀌었을 때 가져올 기간
+    static let initialLookbackDays = 7
+
+    /// "백엔드, Kotlin\nSpring" → ["백엔드", "Kotlin", "Spring"]
+    static func parseList(_ text: String) -> [String] {
+        var seen = Set<String>()
+        return text
+            .split(whereSeparator: { $0 == "," || $0.isNewline })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+
+    static func query(defaults: UserDefaults = .standard, now: Date = .now) -> JobSearchQuery {
+        let maxResults = defaults.integer(forKey: maxResultsKey)
+        return JobSearchQuery(
+            keywords: parseList(defaults.string(forKey: keywordsKey) ?? ""),
+            regionCodes: parseList(defaults.string(forKey: regionCodesKey) ?? ""),
+            maxResultsPerKeyword: maxResults > 0 ? maxResults : defaultMaxResults,
+            postedSince: postedSince(lastCollectedAt: lastCollectedAt(defaults: defaults), now: now)
+        )
+    }
+
+    /// 지난 수집 하루 전부터 (늦게 반영되는 공고를 놓치지 않도록). 첫 수집이면 최근 7일.
+    static func postedSince(lastCollectedAt: Date?, now: Date) -> Date {
+        let calendar = Calendar.current
+        let initial = calendar.date(byAdding: .day, value: -initialLookbackDays, to: now) ?? now
+        guard let lastCollectedAt else { return initial }
+        let overlap = calendar.date(byAdding: .day, value: -1, to: lastCollectedAt) ?? lastCollectedAt
+        return max(overlap, initial)
+    }
+
+    static func lastCollectedAt(defaults: UserDefaults = .standard) -> Date? {
+        defaults.object(forKey: lastCollectedAtKey) as? Date
+    }
+
+    static func setLastCollectedAt(_ date: Date?, defaults: UserDefaults = .standard) {
+        defaults.set(date, forKey: lastCollectedAtKey)
+    }
+}
+
+/// 사람인 1차 지역 코드 (https://oapi.saramin.co.kr/guide/code-table2)
+nonisolated struct Region: Identifiable, Hashable, Sendable {
+    let code: String
+    let name: String
+    var id: String { code }
+
+    static let all: [Region] = [
+        Region(code: "101000", name: "서울"),
+        Region(code: "102000", name: "경기"),
+        Region(code: "108000", name: "인천"),
+        Region(code: "106000", name: "부산"),
+        Region(code: "104000", name: "대구"),
+        Region(code: "103000", name: "광주"),
+        Region(code: "105000", name: "대전"),
+        Region(code: "107000", name: "울산"),
+        Region(code: "118000", name: "세종"),
+        Region(code: "109000", name: "강원"),
+        Region(code: "114000", name: "충북"),
+        Region(code: "115000", name: "충남"),
+        Region(code: "113000", name: "전북"),
+        Region(code: "112000", name: "전남"),
+        Region(code: "111000", name: "경북"),
+        Region(code: "110000", name: "경남"),
+        Region(code: "116000", name: "제주"),
+        Region(code: "117000", name: "전국"),
+    ]
+}
