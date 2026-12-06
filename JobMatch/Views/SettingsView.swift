@@ -4,6 +4,7 @@ struct SettingsView: View {
     @AppStorage(SearchSettings.keywordsKey) private var keywords = ""
     @AppStorage(SearchSettings.regionCodesKey) private var regionCodes = ""
     @AppStorage(SearchSettings.maxResultsKey) private var maxResults = SearchSettings.defaultMaxResults
+    @AppStorage(RecommendationEngine.aiLimitKey) private var aiLimit = RecommendationEngine.defaultAILimit
 
     @State private var saraminKey = ""
     @State private var connectionStatus: ConnectionStatus = .idle
@@ -53,6 +54,29 @@ struct SettingsView: View {
                 Text("검색 조건")
             } footer: {
                 Text("키워드는 쉼표로 구분하고, 키워드마다 따로 검색해요. 조건을 바꾸면 다음 수집 때 최근 \(SearchSettings.initialLookbackDays)일치를 다시 가져와요.")
+            }
+
+            Section {
+                LabeledContent("Apple 온디바이스 AI") {
+                    switch FoundationModelAnalyzer().availability {
+                    case .available:
+                        Label("사용 가능", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    case .unavailable(let reason):
+                        Text(reason)
+                            .foregroundStyle(.orange)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+                Picker("이력서당 AI 분석 공고 수", selection: $aiLimit) {
+                    ForEach([10, 20, 50], id: \.self) { count in
+                        Text("\(count)건").tag(count)
+                    }
+                }
+            } header: {
+                Text("분석")
+            } footer: {
+                Text("모든 공고는 키워드로 먼저 점수를 매기고, 그중 상위 공고만 AI가 자세히 분석해요. 공고 1건에 2~3초 걸리고, 이력서는 기기 밖으로 나가지 않아요.")
             }
 
             Section("수집 기록") {

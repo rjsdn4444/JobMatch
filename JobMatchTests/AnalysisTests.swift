@@ -1,0 +1,255 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import JobMatch
+
+private let backendResume = """
+백엔드 개발자 경력 3년
+Kotlin, Spring Boot, MySQL, AWS, Redis
+결제 API 개발 및 운영
+"""
+
+@Suite("키워드 점수")
+struct KeywordScorerTests {
+    @Test func scoresOverlapWithWeights() {
+        let result = KeywordScorer.score(
+            resumeText: backendResume,
+            jobTitle: "백엔드 개발자 (Kotlin/Spring)",
+            jobSummary: "직무: 백엔드/서버개발\n키워드: Kotlin, Spring Boot, Kafka"
+        )
+        #expect(result.matched.contains("kotlin"))
+        #expect(result.matched.contains("spring"))
+        #expect(result.missing.contains("kafka"))
+        #expect(result.score > 50)
+    }
+
+    @Test func unrelatedJobScoresZero() {
+        let result = KeywordScorer.score(
+            resumeText: backendResume,
+            jobTitle: "iOS 앱 개발자",
+            jobSummary: "키워드: Swift, SwiftUI, UIKit"
+        )
+        #expect(result.score == 0)
+    }
+
+    @Test func ignoresEducationAndClosingLinesAndGenericWords() {
+        let result = KeywordScorer.score(
+            resumeText: "개발자 학력무관 상시",
+            jobTitle: "개발자 채용",
+            jobSummary: "학력: 학력무관\n마감: 상시"
+        )
+        #expect(result.score == 0)
+        #expect(result.matched.isEmpty)
+    }
+
+    @Test func shortEnglishTermsNeedWordBoundary() {
+        #expect(!KeywordScorer.contains("go", in: "google cloud"))
+        #expect(KeywordScorer.contains("go", in: "go, kotlin"))
+        #expect(KeywordScorer.contains("c++", in: "c++ 개발"))
+        #expect(KeywordScorer.terms(in: "Node.js, C#, C++") == ["node.js", "c#", "c++"])
+    }
+}
+
+@Suite("경력 판정")
+struct ExperienceCheckTests {
+    @Test(arguments: [
+        ("경력: 경력 3년 2개월", 3 + 2.0 / 12),
+        ("경력: 5년", 5.0),
+        ("경력: 신입", 0.0),
+        ("경력: 8개월", 8.0 / 12),
+    ])
+    func parsesCandidateYears(text: String, expected: Double) throws {
+        let years = try #require(ExperienceCheck.candidateYears(in: text))
+        #expect(abs(years - expected) < 0.01)
+    }
+
+    @Test func ignoresCalendarYears() {
+        #expect(ExperienceCheck.candidateYears(in: "2022년 입사") == nil)
+    }
+
+    @Test(arguments: [
+        ("경력 3~7년", 3.0 as Double?),
+        ("경력 7년 이상", 7.0),
+        ("신입", 0.0),
+        ("신입~경력 3년", 0.0),
+        ("경력무관", nil),
+        ("", nil),
+    ])
+    func parsesRequiredYears(level: String, expected: Double?) {
+        #expect(ExperienceCheck.requiredMinimumYears(level) == expected)
+    }
+
+    @Test func verdicts() {
+        #expect(ExperienceCheck.verdict(candidateYears: 3.17, requiredYears: 3) == .met)
+        #expect(ExperienceCheck.verdict(candidateYears: 2.95, requiredYears: 3) == .met)
+        #expect(ExperienceCheck.verdict(candidateYears: 3, requiredYears: 7) == .short(years: 4))
+        #expect(ExperienceCheck.verdict(candidateYears: nil, requiredYears: 3) == .unknown)
+    }
+
+    @Test func capsScoreWhenFarShort() {
+        let result = MatchAssessmentResult(score: 70, reasons: ["Java 경험 일치", "경력 연차 부족"], gaps: ["팀 리딩 경험 확인"])
+        let adjusted = ExperienceCheck.adjust(result, verdict: .short(years: 4))
+        #expect(adjusted.score == 50)
+        #expect(adjusted.reasons == ["Java 경험 일치"])
+    }
+
+    @Test func removesWrongShortfallClaimWhenMet() {
+        let result = MatchAssessmentResult(score: 75, reasons: ["Kotlin 일치"], gaps: ["경력 3년 조건을 충족하지 못함", "Kafka 경험 없음"])
+        let adjusted = ExperienceCheck.adjust(result, verdict: .met)
+        #expect(adjusted.gaps == ["Kafka 경험 없음"])
+        #expect(adjusted.score == 75)
+    }
+}
+
+// MARK: - 추천 엔진
+
+private actor CallLog {
+    var summaries = 0
+    var assessed: [String] = []
+    func summarized() { summaries += 1 }
+    func assessed(_ title: String) { assessed.append(title) }
+}
+
+private struct StubAnalyzer: MatchAnalyzer {
+    var availability: AnalyzerAvailability = .available
+    var failingTitle: String?
+    let log = CallLog()
+
+    func summarizeResume(_ text: String) async throws -> String {
+        await log.summarized()
+        return "경력: 3년\n기술: Kotlin"
+    }
+
+    func assess(profile: String, job: JobSnapshot) async throws -> MatchAssessmentResult {
+        if job.title == failingTitle { throw JobProviderError.server("모델 오류") }
+        await log.assessed(job.title)
+        return MatchAssessmentResult(score: 88, reasons: ["Kotlin 일치"], gaps: ["Kafka 확인"])
+    }
+}
+
+@Suite("추천 엔진")
+@MainActor
+struct RecommendationEngineTests {
+    private let context: ModelContext
+    private let defaults: UserDefaults
+
+    init() throws {
+        let container = try ModelContainer(
+            for: Resume.self, JobPosting.self, Recommendation.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        context = ModelContext(container)
+        let name = "RecommendationEngineTests-\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+    }
+
+    @discardableResult
+    private func addJob(_ title: String, summary: String) -> JobPosting {
+        let job = JobPosting(source: .saramin, externalID: UUID().uuidString, title: title, company: "회사", summary: summary)
+        context.insert(job)
+        return job
+    }
+
+    private func makeEngine(_ analyzer: StubAnalyzer, limit: Int = 20) -> RecommendationEngine {
+        defaults.set(limit, forKey: RecommendationEngine.aiLimitKey)
+        let engine = RecommendationEngine()
+        engine.analyzer = analyzer
+        engine.defaults = defaults
+        return engine
+    }
+
+    private func recommendations() throws -> [Recommendation] {
+        try context.fetch(FetchDescriptor<Recommendation>())
+    }
+
+    @Test func scoresByKeywordThenAnalyzesTopWithAI() async throws {
+        context.insert(Resume(title: "백엔드", content: backendResume))
+        addJob("백엔드 개발자", summary: "키워드: Kotlin, Spring Boot, MySQL")
+        addJob("서버 개발자", summary: "키워드: Kotlin, Kafka, Go, Rust")
+        addJob("iOS 개발자", summary: "키워드: Swift, SwiftUI")
+        let analyzer = StubAnalyzer()
+        let engine = makeEngine(analyzer, limit: 1)
+
+        await engine.analyze(in: context)
+
+        // iOS는 겹치는 키워드가 없어 추천 자체를 만들지 않는다
+        let recs = try recommendations()
+        #expect(recs.count == 2)
+        // 이력서당 1건만 AI 분석 → 키워드 점수가 가장 높은 공고
+        #expect(await analyzer.log.assessed == ["백엔드 개발자"])
+        let ai = try #require(recs.first { $0.method == .ai })
+        #expect(ai.job?.title == "백엔드 개발자")
+        #expect(ai.score == 88)
+        #expect(ai.reasons == "Kotlin 일치")
+        let keyword = try #require(recs.first { $0.method == .keyword })
+        #expect(keyword.reasons.hasPrefix("일치 키워드:"))
+        #expect(engine.lastReport?.aiAnalyzedCount == 1)
+        #expect(!engine.isAnalyzing)
+    }
+
+    @Test func doesNotReanalyzeUnchangedButDoesAfterResumeEdit() async throws {
+        let resume = Resume(title: "백엔드", content: backendResume)
+        context.insert(resume)
+        addJob("백엔드 개발자", summary: "키워드: Kotlin, Spring Boot")
+        let analyzer = StubAnalyzer()
+        let engine = makeEngine(analyzer)
+
+        await engine.analyze(in: context)
+        await engine.analyze(in: context)
+        #expect(await analyzer.log.assessed.count == 1)
+        #expect(await analyzer.log.summaries == 1)
+
+        resume.content += "\nKafka 운영 경험"
+        await engine.analyze(in: context)
+        #expect(await analyzer.log.assessed.count == 2)
+        #expect(await analyzer.log.summaries == 2)
+        #expect(try recommendations().count == 1)
+    }
+
+    @Test func fallsBackToKeywordsWhenAIUnavailable() async throws {
+        context.insert(Resume(title: "백엔드", content: backendResume))
+        addJob("백엔드 개발자", summary: "키워드: Kotlin, Spring Boot")
+        let analyzer = StubAnalyzer(availability: .unavailable("지원하지 않는 기기"))
+        let engine = makeEngine(analyzer)
+
+        await engine.analyze(in: context)
+
+        #expect(try recommendations().allSatisfy { $0.method == .keyword })
+        #expect(engine.lastReport?.aiUnavailableReason == "지원하지 않는 기기")
+        #expect(await analyzer.log.assessed.isEmpty)
+    }
+
+    @Test func oneAIFailureDoesNotStopOthers() async throws {
+        context.insert(Resume(title: "백엔드", content: backendResume))
+        addJob("백엔드 개발자", summary: "키워드: Kotlin, Spring Boot, MySQL")
+        addJob("결제 서버", summary: "키워드: Kotlin, Spring")
+        let analyzer = StubAnalyzer(failingTitle: "결제 서버")
+        let engine = makeEngine(analyzer)
+
+        await engine.analyze(in: context)
+
+        let recs = try recommendations()
+        #expect(recs.first { $0.job?.title == "백엔드 개발자" }?.method == .ai)
+        #expect(recs.first { $0.job?.title == "결제 서버" }?.method == .keyword)
+        #expect(engine.lastReport?.errors.count == 1)
+    }
+
+    @Test func emptyResumesAreSkipped() async throws {
+        context.insert(Resume(title: "빈 이력서", content: "   "))
+        addJob("백엔드 개발자", summary: "키워드: Kotlin")
+        let engine = makeEngine(StubAnalyzer())
+
+        await engine.analyze(in: context)
+
+        #expect(try recommendations().isEmpty)
+    }
+
+    @Test func fingerprintIsStable() {
+        let a = RecommendationEngine.fingerprint("이력서", "공고")
+        #expect(a == RecommendationEngine.fingerprint("이력서", "공고"))
+        #expect(a != RecommendationEngine.fingerprint("이력서", "공고2"))
+        #expect(a != RecommendationEngine.fingerprint("이력서공", "고"))
+        #expect(a.count == 16)
+    }
+}

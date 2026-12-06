@@ -76,4 +76,20 @@ final class JobPosting {
     var sortedRecommendations: [Recommendation] {
         (recommendations ?? []).sorted { $0.score > $1.score }
     }
+
+    /// 분석 입력으로 쓰는 공고 내용 (바뀌면 다시 분석)
+    var analysisText: String {
+        [title, company, experienceLevel, employmentType, location, summary].joined(separator: "\n")
+    }
+
+    var snapshot: JobSnapshot {
+        JobSnapshot(
+            title: title,
+            company: company,
+            location: location,
+            employmentType: employmentType,
+            experienceLevel: experienceLevel,
+            summary: summary
+        )
+    }
 }

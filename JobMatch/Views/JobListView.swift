@@ -14,7 +14,7 @@ enum JobFilter {
 
     var emptyMessage: String {
         switch self {
-        case .recommended: "아직 분석된 공고가 없어요"
+        case .recommended: "아직 추천할 공고가 없어요"
         case .all: "아직 수집된 공고가 없어요"
         case .bookmarked: "북마크한 공고가 없어요"
         }
@@ -26,6 +26,7 @@ struct JobListView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(JobCollector.self) private var collector
+    @Environment(RecommendationEngine.self) private var engine
     @Query(
         filter: #Predicate<JobPosting> { !$0.isHidden },
         sort: \JobPosting.collectedAt,
@@ -41,7 +42,7 @@ struct JobListView: View {
             jobs.filter(\.isBookmarked)
         case .recommended:
             jobs
-                .filter { $0.bestScore != nil }
+                .filter { ($0.bestScore ?? 0) >= RecommendationEngine.minimumRecommendedScore }
                 .sorted { ($0.bestScore ?? 0) > ($1.bestScore ?? 0) }
         }
     }
@@ -77,24 +78,41 @@ struct JobListView: View {
         }
         .overlay {
             if visibleJobs.isEmpty {
-                ContentUnavailableView(filter.emptyMessage, systemImage: "tray")
+                if filter == .recommended {
+                    ContentUnavailableView {
+                        Label(filter.emptyMessage, systemImage: "sparkles")
+                    } description: {
+                        Text("이력서를 등록하고 공고를 수집하면 \(RecommendationEngine.minimumRecommendedScore)점 이상인 공고가 여기에 나와요.")
+                    }
+                } else {
+                    ContentUnavailableView(filter.emptyMessage, systemImage: "tray")
+                }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            CollectionStatusBar()
+            StatusBar()
         }
         .navigationTitle(filter.title)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                if collector.isCollecting {
+                if isBusy {
                     ProgressView()
                         .controlSize(.small)
                 } else {
                     Button("지금 수집", systemImage: "arrow.clockwise") {
-                        Task { await collector.collect(into: modelContext) }
+                        Task {
+                            await collector.collect(into: modelContext)
+                            await engine.analyze(in: modelContext)
+                        }
                     }
                     .keyboardShortcut("r", modifiers: .command)
                 }
+            }
+            ToolbarItem {
+                Button("다시 분석", systemImage: "sparkles") {
+                    Task { await engine.analyze(in: modelContext) }
+                }
+                .disabled(isBusy)
             }
             #if DEBUG
             ToolbarItem {
@@ -105,20 +123,31 @@ struct JobListView: View {
             #endif
         }
     }
+
+    private var isBusy: Bool {
+        collector.isCollecting || engine.isAnalyzing
+    }
 }
 
-/// 목록 아래에 마지막 수집 결과를 보여준다.
-struct CollectionStatusBar: View {
+/// 목록 아래에 수집·분석 진행 상황과 마지막 결과를 보여준다.
+struct StatusBar: View {
     @Environment(JobCollector.self) private var collector
+    @Environment(RecommendationEngine.self) private var engine
 
     var body: some View {
-        if let report = collector.lastReport {
+        let lines = statusLines
+        if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Label(summary(report), systemImage: report.succeeded ? "checkmark.circle" : "exclamationmark.triangle")
-                    .foregroundStyle(report.succeeded ? Color.secondary : Color.orange)
-                ForEach(report.errors, id: \.self) { error in
-                    Text(error)
-                        .foregroundStyle(.secondary)
+                ForEach(lines.indices, id: \.self) { index in
+                    let line = lines[index]
+                    Label(line.text, systemImage: line.icon)
+                        .foregroundStyle(line.isWarning ? Color.orange : Color.secondary)
+                    ForEach(line.details, id: \.self) { detail in
+                        Text(detail).foregroundStyle(.secondary)
+                    }
+                }
+                if let progress = engine.progress, progress.total > 0 {
+                    ProgressView(value: Double(progress.done), total: Double(progress.total))
                 }
             }
             .font(.caption)
@@ -127,6 +156,49 @@ struct CollectionStatusBar: View {
             .padding(.vertical, 8)
             .background(.bar)
         }
+    }
+
+    private struct Line {
+        var text: String
+        var icon: String
+        var isWarning = false
+        var details: [String] = []
+    }
+
+    private var statusLines: [Line] {
+        var lines: [Line] = []
+
+        if collector.isCollecting {
+            lines.append(Line(text: "공고 수집 중…", icon: "arrow.down.circle"))
+        } else if let report = collector.lastReport {
+            lines.append(Line(
+                text: summary(report),
+                icon: report.succeeded ? "checkmark.circle" : "exclamationmark.triangle",
+                isWarning: !report.succeeded,
+                details: report.errors
+            ))
+        }
+
+        if engine.isAnalyzing {
+            if let progress = engine.progress {
+                lines.append(Line(text: "AI 분석 중 \(progress.done)/\(progress.total)", icon: "sparkles"))
+            } else {
+                lines.append(Line(text: "키워드 비교 중…", icon: "sparkles"))
+            }
+        } else if let report = engine.lastReport {
+            let time = report.finishedAt.formatted(date: .omitted, time: .shortened)
+            var details = report.errors
+            if let reason = report.aiUnavailableReason {
+                details.insert("AI 분석을 건너뛰고 키워드 점수만 매겼어요. \(reason)", at: 0)
+            }
+            lines.append(Line(
+                text: "\(time) 분석 · 키워드 비교 \(report.keywordScoredCount)건 · AI 분석 \(report.aiAnalyzedCount)건",
+                icon: report.errors.isEmpty ? "sparkles" : "exclamationmark.triangle",
+                isWarning: !report.errors.isEmpty,
+                details: details
+            ))
+        }
+        return lines
     }
 
     private func summary(_ report: CollectionReport) -> String {
@@ -199,5 +271,6 @@ struct ScoreBadge: View {
         JobListView(filter: .recommended)
     }
     .environment(JobCollector())
+    .environment(RecommendationEngine())
     .modelContainer(SampleData.previewContainer)
 }

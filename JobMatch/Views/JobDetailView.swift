@@ -84,21 +84,31 @@ private struct RecommendationRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(recommendation.resume?.title ?? "삭제된 이력서")
-                    .font(.headline)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(recommendation.resume?.title ?? "삭제된 이력서")
+                        .font(.headline)
+                    Label(recommendation.method.displayName,
+                          systemImage: recommendation.method == .ai ? "sparkles" : "text.magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 ScoreBadge(score: recommendation.score)
             }
-            if !recommendation.reasons.isEmpty {
-                Label(recommendation.reasons, systemImage: "checkmark.circle")
+            ForEach(lines(recommendation.reasons), id: \.self) { line in
+                Label(line, systemImage: "checkmark.circle")
                     .foregroundStyle(.green)
             }
-            if !recommendation.gaps.isEmpty {
-                Label(recommendation.gaps, systemImage: "exclamationmark.triangle")
+            ForEach(lines(recommendation.gaps), id: \.self) { line in
+                Label(line, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
             }
         }
         .font(.callout)
         .padding(.vertical, 4)
+    }
+
+    private func lines(_ text: String) -> [String] {
+        text.components(separatedBy: .newlines).filter { !$0.isEmpty }
     }
 }

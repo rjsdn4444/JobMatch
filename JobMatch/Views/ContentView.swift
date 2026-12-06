@@ -90,5 +90,6 @@ struct ContentView: View {
 #Preview {
     ContentView()
         .environment(JobCollector())
+        .environment(RecommendationEngine())
         .modelContainer(SampleData.previewContainer)
 }

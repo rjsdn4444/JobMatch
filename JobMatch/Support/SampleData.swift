@@ -71,7 +71,7 @@ enum SampleData {
         for (job, score, reasons, gaps) in samples {
             context.insert(job)
             if score > 0 {
-                context.insert(Recommendation(score: score, reasons: reasons, gaps: gaps, resume: resume, job: job))
+                context.insert(Recommendation(score: score, reasons: reasons, gaps: gaps, method: .ai, resume: resume, job: job))
             }
         }
     }

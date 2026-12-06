@@ -10,6 +10,10 @@ final class Resume {
     var content: String = ""
     /// 원본 파일(PDF 등). 용량이 커서 DB 밖 별도 파일로 저장된다.
     @Attribute(.externalStorage) var originalFileData: Data?
+    /// AI가 만든 짧은 이력서 프로필 (공고마다 전문을 넣지 않기 위해 캐시)
+    var profileSummary: String = ""
+    /// profileSummary를 만들 때의 content 지문
+    var profileFingerprint: String = ""
     /// 추천 화면에서 기본으로 사용할 이력서
     var isPrimary: Bool = false
     var createdAt: Date = Date.now

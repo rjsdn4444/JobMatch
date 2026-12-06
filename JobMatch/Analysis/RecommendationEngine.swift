@@ -1,0 +1,184 @@
+import CryptoKit
+import Foundation
+import Observation
+import SwiftData
+
+struct AnalysisReport: Equatable {
+    var finishedAt: Date
+    var keywordScoredCount: Int
+    var aiAnalyzedCount: Int
+    /// AI를 쓸 수 없을 때 이유 (기기 미지원 등)
+    var aiUnavailableReason: String?
+    var errors: [String]
+}
+
+/// 이력서와 공고를 비교해 추천(Recommendation)을 만든다.
+///
+/// 1. 모든 공고 × 모든 이력서를 키워드로 빠르게 점수 매김
+/// 2. 이력서마다 키워드 점수 상위 N개만 AI가 자세히 분석
+/// 3. 이력서·공고 내용이 그대로면 이미 끝난 AI 분석은 다시 하지 않음
+@Observable
+final class RecommendationEngine {
+    /// 추천 목록에 보여줄 최소 점수
+    static let minimumRecommendedScore = 50
+    /// 키워드 점수가 이보다 낮으면 AI 분석을 하지 않는다 (직무가 아예 다른 공고)
+    static let minimumKeywordScoreForAI = 15
+    static let aiLimitKey = "analysis.aiLimitPerResume"
+    static let defaultAILimit = 20
+
+    private(set) var isAnalyzing = false
+    /// AI 분석 진행 상황 (완료, 전체)
+    private(set) var progress: (done: Int, total: Int)?
+    private(set) var lastReport: AnalysisReport?
+
+    var analyzer: any MatchAnalyzer = FoundationModelAnalyzer()
+    var defaults: UserDefaults = .standard
+
+    var aiLimitPerResume: Int {
+        let value = defaults.integer(forKey: Self.aiLimitKey)
+        return value > 0 ? value : Self.defaultAILimit
+    }
+
+    func analyze(in context: ModelContext, now: Date = .now) async {
+        guard !isAnalyzing else { return }
+        isAnalyzing = true
+        progress = nil
+        defer {
+            isAnalyzing = false
+            progress = nil
+        }
+
+        var errors: [String] = []
+        let resumes: [Resume]
+        let jobs: [JobPosting]
+        do {
+            resumes = try context.fetch(FetchDescriptor<Resume>())
+                .filter { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            jobs = try context.fetch(FetchDescriptor<JobPosting>(predicate: #Predicate { !$0.isHidden }))
+        } catch {
+            lastReport = AnalysisReport(finishedAt: now, keywordScoredCount: 0, aiAnalyzedCount: 0,
+                                        aiUnavailableReason: nil, errors: [error.localizedDescription])
+            return
+        }
+
+        // 1단계: 키워드 점수
+        var keywordScored = 0
+        var aiQueue: [(resume: Resume, recommendation: Recommendation)] = []
+
+        for resume in resumes {
+            var existing: [PersistentIdentifier: Recommendation] = [:]
+            for recommendation in resume.recommendations ?? [] {
+                guard let job = recommendation.job else { continue }
+                existing[job.persistentModelID] = recommendation
+            }
+
+            var candidates: [(recommendation: Recommendation, keywordScore: Int)] = []
+            for job in jobs {
+                let fingerprint = Self.fingerprint(resume.content, job.analysisText)
+                let current = existing[job.persistentModelID]
+
+                // 내용이 그대로인 AI 분석은 유지
+                if let current, current.method == .ai, current.inputFingerprint == fingerprint {
+                    continue
+                }
+
+                let result = KeywordScorer.score(resumeText: resume.content, jobTitle: job.title, jobSummary: job.summary)
+                keywordScored += 1
+
+                guard result.score > 0 || current != nil else { continue }
+                let recommendation = current ?? {
+                    let new = Recommendation(score: 0, reasons: "", resume: resume, job: job)
+                    context.insert(new)
+                    return new
+                }()
+                recommendation.score = result.score
+                recommendation.reasons = result.matched.isEmpty ? "" : "일치 키워드: " + result.matched.prefix(8).joined(separator: ", ")
+                recommendation.gaps = result.missing.isEmpty ? "" : "공고에만 있는 키워드: " + result.missing.prefix(6).joined(separator: ", ")
+                recommendation.method = .keyword
+                recommendation.inputFingerprint = fingerprint
+                recommendation.createdAt = now
+
+                if result.score >= Self.minimumKeywordScoreForAI {
+                    candidates.append((recommendation, result.score))
+                }
+            }
+
+            let top = candidates
+                .sorted { $0.keywordScore > $1.keywordScore }
+                .prefix(aiLimitPerResume)
+            aiQueue += top.map { (resume, $0.recommendation) }
+        }
+        try? context.save()
+
+        // 2단계: AI 상세 분석
+        var aiAnalyzed = 0
+        let availability = analyzer.availability
+        var unavailableReason: String?
+        if case .unavailable(let reason) = availability {
+            unavailableReason = reason
+        } else if !aiQueue.isEmpty {
+            progress = (0, aiQueue.count)
+            var profiles: [PersistentIdentifier: String] = [:]
+
+            for (index, item) in aiQueue.enumerated() {
+                guard let job = item.recommendation.job else { continue }
+                do {
+                    let profile: String
+                    if let cached = profiles[item.resume.persistentModelID] {
+                        profile = cached
+                    } else {
+                        profile = try await resumeProfile(for: item.resume)
+                        profiles[item.resume.persistentModelID] = profile
+                    }
+
+                    let result = try await analyzer.assess(profile: profile, job: job.snapshot)
+                    item.recommendation.score = result.score
+                    item.recommendation.reasons = result.reasons.joined(separator: "\n")
+                    item.recommendation.gaps = result.gaps.joined(separator: "\n")
+                    item.recommendation.method = .ai
+                    item.recommendation.createdAt = now
+                    aiAnalyzed += 1
+                } catch {
+                    // 하나가 실패해도 나머지는 계속. 실패한 공고는 키워드 점수로 남는다.
+                    let message = "\(job.company) \(job.title): \(error.localizedDescription)"
+                    if errors.count < 5 { errors.append(message) }
+                }
+                progress = (index + 1, aiQueue.count)
+                // 오래 걸리므로 중간중간 저장해서 화면에 결과가 바로 보이게 한다
+                if (index + 1) % 5 == 0 { try? context.save() }
+            }
+        }
+
+        do {
+            try context.save()
+        } catch {
+            errors.append(error.localizedDescription)
+        }
+
+        lastReport = AnalysisReport(
+            finishedAt: now,
+            keywordScoredCount: keywordScored,
+            aiAnalyzedCount: aiAnalyzed,
+            aiUnavailableReason: unavailableReason,
+            errors: errors
+        )
+    }
+
+    /// 이력서 프로필은 내용이 바뀔 때만 새로 만든다.
+    private func resumeProfile(for resume: Resume) async throws -> String {
+        let fingerprint = Self.fingerprint(resume.content)
+        if resume.profileFingerprint == fingerprint, !resume.profileSummary.isEmpty {
+            return resume.profileSummary
+        }
+        let profile = try await analyzer.summarizeResume(resume.content)
+        resume.profileSummary = profile
+        resume.profileFingerprint = fingerprint
+        return profile
+    }
+
+    /// 실행할 때마다 같은 값이 나오는 내용 지문 (Swift의 hashValue는 실행마다 달라서 쓰지 않는다)
+    nonisolated static func fingerprint(_ parts: String...) -> String {
+        let digest = SHA256.hash(data: Data(parts.joined(separator: "\u{1F}").utf8))
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+}

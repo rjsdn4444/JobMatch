@@ -15,11 +15,13 @@ struct JobMatchApp: App {
     }()
 
     @State private var collector = JobCollector()
+    @State private var engine = RecommendationEngine()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environment(collector)
+                .environment(engine)
         }
         .modelContainer(modelContainer)
         #if os(macOS)
