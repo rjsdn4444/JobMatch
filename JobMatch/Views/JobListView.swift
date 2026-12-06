@@ -34,6 +34,7 @@ struct JobListView: View {
         order: .reverse
     )
     private var jobs: [JobPosting]
+    @State private var isAddingLink = false
 
     private var visibleJobs: [JobPosting] {
         switch filter {
@@ -94,6 +95,11 @@ struct JobListView: View {
             StatusBar()
         }
         .navigationTitle(filter.title)
+        .sheet(isPresented: $isAddingLink) {
+            NavigationStack {
+                AddJobLinkView()
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if isBusy {
@@ -104,6 +110,11 @@ struct JobListView: View {
                         Task { await refresh.refresh(trigger: .manual) }
                     }
                     .keyboardShortcut("r", modifiers: .command)
+                }
+            }
+            ToolbarItem {
+                Button("링크로 추가", systemImage: "link.badge.plus") {
+                    isAddingLink = true
                 }
             }
             ToolbarItem {
@@ -190,7 +201,8 @@ struct StatusBar: View {
                 details.insert("AI 분석을 건너뛰고 키워드 점수만 매겼어요. \(reason)", at: 0)
             }
             lines.append(Line(
-                text: "\(time) 분석 · 키워드 비교 \(report.keywordScoredCount)건 · AI 분석 \(report.aiAnalyzedCount)건",
+                text: "\(time) 분석 · 키워드 비교 \(report.keywordScoredCount)건 · AI 분석 \(report.aiAnalyzedCount)건"
+                    + (report.preparedCount > 0 ? " · 지원 준비 \(report.preparedCount)건" : ""),
                 icon: report.errors.isEmpty ? "sparkles" : "exclamationmark.triangle",
                 isWarning: !report.errors.isEmpty,
                 details: details

@@ -15,6 +15,10 @@ final class Recommendation {
     var methodRaw: String = AnalysisMethod.keyword.rawValue
     /// 분석에 쓴 이력서·공고 내용의 지문. 내용이 바뀌면 다시 분석한다.
     var inputFingerprint: String = ""
+    /// 지원 준비 체크리스트 (ApplicationPrep JSON). 비어 있으면 아직 만들지 않은 것.
+    var prepJSON: String = ""
+    /// 지원 준비를 만들 때의 inputFingerprint. 다르면 이력서나 공고가 그 뒤에 바뀐 것.
+    var prepFingerprint: String = ""
 
     var resume: Resume?
     var job: JobPosting?
@@ -41,6 +45,20 @@ final class Recommendation {
         get { AnalysisMethod(rawValue: methodRaw) ?? .keyword }
         set { methodRaw = newValue.rawValue }
     }
+
+    var prep: ApplicationPrep? {
+        get {
+            guard !prepJSON.isEmpty else { return nil }
+            return try? JSONDecoder().decode(ApplicationPrep.self, from: Data(prepJSON.utf8))
+        }
+        set {
+            prepJSON = newValue.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            prepFingerprint = newValue == nil ? "" : inputFingerprint
+        }
+    }
+
+    /// 지금 이력서·공고 내용으로 만든 지원 준비가 있는지
+    var hasCurrentPrep: Bool { !prepJSON.isEmpty && prepFingerprint == inputFingerprint }
 }
 
 nonisolated enum AnalysisMethod: String, Codable, Sendable {

@@ -17,6 +17,20 @@ nonisolated struct MatchAssessmentResult: Sendable, Equatable {
     var gaps: [String]
 }
 
+/// 공고 하나에 지원하기 전에 할 일. 이력서·자기소개서·면접 준비용 체크리스트.
+nonisolated struct ApplicationPrep: Codable, Sendable, Equatable {
+    /// 이력서 앞부분에 드러낼 키워드 (지원자가 실제로 가진 것만)
+    var keywords: [String] = []
+    /// 이 공고에 맞춰 강조할 경험
+    var highlights: [String] = []
+    /// 예상 면접 질문
+    var questions: [String] = []
+    /// 지원 전에 확인하거나 보완할 점
+    var checks: [String] = []
+
+    var isEmpty: Bool { keywords.isEmpty && highlights.isEmpty && questions.isEmpty && checks.isEmpty }
+}
+
 nonisolated enum AnalyzerAvailability: Equatable, Sendable {
     case available
     case unavailable(String)
@@ -30,6 +44,8 @@ nonisolated protocol MatchAnalyzer: Sendable {
     /// 긴 이력서를 짧은 프로필로 줄인다. 공고마다 이력서 전문을 넣지 않기 위해 한 번만 만든다.
     func summarizeResume(_ text: String) async throws -> String
     func assess(profile: String, job: JobSnapshot) async throws -> MatchAssessmentResult
+    /// 지원 준비 체크리스트를 만든다.
+    func prepare(profile: String, job: JobSnapshot) async throws -> ApplicationPrep
 }
 
 // MARK: - Apple 온디바이스 모델
@@ -69,6 +85,21 @@ nonisolated struct MatchAssessment {
 
     @Guide(description: "부족한 점, 조건 미달, 지원 전에 확인할 점을 한 문장씩. 서로 다른 내용만", .maximumCount(2))
     var gaps: [String]
+}
+
+@Generable
+nonisolated struct ApplicationPrepDraft {
+    @Guide(description: "공고가 요구하는 것 중 지원자 프로필에도 실제로 있는 기술이나 경험. 이력서 앞부분에 드러내면 좋은 단어", .maximumCount(6))
+    var keywords: [String]
+
+    @Guide(description: "이 공고에 맞춰 이력서와 자기소개서에서 강조할 지원자의 경험을 한 문장씩. 프로필에 있는 경험만", .maximumCount(3))
+    var highlights: [String]
+
+    @Guide(description: "이 공고 면접에서 나올 만한 질문. 지원자의 경험과 공고 요구를 연결한 질문을 한 문장씩", .maximumCount(3))
+    var questions: [String]
+
+    @Guide(description: "지원 전에 확인하거나 보완할 점. 경력 조건, 부족한 기술 등을 한 문장씩", .maximumCount(2))
+    var checks: [String]
 }
 
 nonisolated struct FoundationModelAnalyzer: MatchAnalyzer {
@@ -142,20 +173,7 @@ nonisolated struct FoundationModelAnalyzer: MatchAnalyzer {
             모든 문장은 한국어로 짧게 쓴다.
             """)
 
-        let prompt = """
-            [지원자 프로필]
-            \(profile)
-
-            [채용공고]
-            제목: \(job.title)
-            회사: \(job.company)
-            경력 조건: \(job.experienceLevel.isEmpty ? "정보 없음" : job.experienceLevel)
-            경력 조건 판정(이미 계산된 결과이니 그대로 따를 것): \(verdict.promptText)
-            고용 형태: \(job.employmentType.isEmpty ? "정보 없음" : job.employmentType)
-            지역: \(job.location.isEmpty ? "정보 없음" : job.location)
-            상세:
-            \(job.summary.isEmpty ? "정보 없음" : String(job.summary.prefix(800)))
-            """
+        let prompt = Self.jobPrompt(profile: profile, job: job, verdict: verdict)
 
         let response = try await session.respond(
             to: prompt,
@@ -168,6 +186,53 @@ nonisolated struct FoundationModelAnalyzer: MatchAnalyzer {
             reasons: Self.cleaned(result.reasons),
             gaps: Self.cleaned(result.gaps)
         )
+    }
+
+    func prepare(profile: String, job: JobSnapshot) async throws -> ApplicationPrep {
+        let verdict = ExperienceCheck.verdict(
+            candidateYears: ExperienceCheck.candidateYears(in: Self.experienceLine(in: profile)),
+            requiredYears: ExperienceCheck.requiredMinimumYears(job.experienceLevel)
+        )
+        let session = LanguageModelSession(instructions: """
+            너는 지원 준비를 돕는 커리어 코치다. 지원자 프로필과 채용공고를 보고 지원 전에 할 일을 정리한다.
+            지원자 프로필에 실제로 적힌 경험과 기술만 사용하고, 없는 경험이나 성과를 지어내지 않는다.
+            공고 정보가 짧으면 직무명과 키워드를 중심으로 쓴다. 모든 문장은 한국어로 짧게 쓴다.
+            """)
+        let response = try await session.respond(
+            to: Self.jobPrompt(profile: profile, job: job, verdict: verdict),
+            generating: ApplicationPrepDraft.self,
+            options: GenerationOptions(samplingMode: .greedy)
+        )
+        let draft = response.content
+        return ApplicationPrep(
+            keywords: Self.grounded(Self.cleaned(draft.keywords), in: profile),
+            highlights: Self.cleaned(draft.highlights),
+            questions: Self.cleaned(draft.questions),
+            checks: Self.cleaned(draft.checks)
+        )
+    }
+
+    static func jobPrompt(profile: String, job: JobSnapshot, verdict: ExperienceCheck.Verdict) -> String {
+        """
+        [지원자 프로필]
+        \(profile)
+
+        [채용공고]
+        제목: \(job.title)
+        회사: \(job.company)
+        경력 조건: \(job.experienceLevel.isEmpty ? "정보 없음" : job.experienceLevel)
+        경력 조건 판정(이미 계산된 결과이니 그대로 따를 것): \(verdict.promptText)
+        고용 형태: \(job.employmentType.isEmpty ? "정보 없음" : job.employmentType)
+        지역: \(job.location.isEmpty ? "정보 없음" : job.location)
+        상세:
+        \(job.summary.isEmpty ? "정보 없음" : String(job.summary.prefix(800)))
+        """
+    }
+
+    /// 프로필에 실제로 나오는 키워드만 남긴다. (모델이 공고 키워드를 지원자 것처럼 쓰는 것을 막는다)
+    static func grounded(_ keywords: [String], in profile: String) -> [String] {
+        let haystack = profile.lowercased()
+        return keywords.filter { haystack.contains($0.lowercased()) }
     }
 
     /// 빈 문장과 같은 문장 반복을 제거

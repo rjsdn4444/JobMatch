@@ -267,7 +267,15 @@ nonisolated extension String {
     /// API가 가끔 HTML 엔티티(&gt; 등)를 그대로 넘겨서 풀어준다.
     var htmlDecoded: String {
         guard contains("&") else { return self }
-        return self
+        // 숫자 엔티티(&#12345; &#x1F600;)
+        let numeric = self.replacing(/&#(x?)([0-9A-Fa-f]+);/) { match -> String in
+            let radix = match.output.1.isEmpty ? 10 : 16
+            guard let code = UInt32(match.output.2, radix: radix), let scalar = Unicode.Scalar(code) else {
+                return String(match.output.0)
+            }
+            return String(Character(scalar))
+        }
+        return numeric
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&quot;", with: "\"")

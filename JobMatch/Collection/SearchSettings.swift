@@ -6,6 +6,21 @@ nonisolated enum SearchSettings {
     static let regionCodesKey = "search.regionCodes"
     static let maxResultsKey = "search.maxResultsPerKeyword"
     static let lastCollectedAtKey = "collect.lastCollectedAt"
+    /// 사람인·잡코리아 공개 검색 페이지에서도 가져올지 (개인용, 기본 꺼짐)
+    static let webSourcesEnabledKey = "search.webSourcesEnabled"
+
+    /// 개인용 빌드에만 공개 페이지 수집 기능이 들어간다 (정식 출시 빌드에서는 PERSONAL_SOURCES를 뺀다).
+    static var webSourcesAvailable: Bool {
+        #if PERSONAL_SOURCES
+        true
+        #else
+        false
+        #endif
+    }
+
+    static func webSourcesEnabled(defaults: UserDefaults = .standard) -> Bool {
+        webSourcesAvailable && defaults.bool(forKey: webSourcesEnabledKey)
+    }
 
     static let defaultMaxResults = 110
     /// 처음 수집하거나 조건이 바뀌었을 때 가져올 기간

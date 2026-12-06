@@ -49,6 +49,15 @@ struct JobDetailView: View {
                     }
                 }
             }
+
+            if !job.sortedRecommendations.isEmpty {
+                ForEach(job.sortedRecommendations) { rec in
+                    PrepSection(
+                        recommendation: rec,
+                        showsResumeTitle: job.sortedRecommendations.count > 1
+                    )
+                }
+            }
         }
         .formStyle(.grouped)
         .navigationTitle(job.company)
@@ -63,6 +72,91 @@ struct JobDetailView: View {
                     Label("북마크", systemImage: job.isBookmarked ? "bookmark.fill" : "bookmark")
                 }
             }
+        }
+    }
+}
+
+/// 지원 준비 체크리스트: 드러낼 키워드, 강조할 경험, 예상 질문, 확인할 점
+private struct PrepSection: View {
+    let recommendation: Recommendation
+    let showsResumeTitle: Bool
+
+    @Environment(\.modelContext) private var modelContext
+    @Environment(RecommendationEngine.self) private var engine
+    @State private var errorMessage: String?
+
+    private var isPreparing: Bool { engine.preparing.contains(recommendation.persistentModelID) }
+
+    var body: some View {
+        Section {
+            if let prep = recommendation.prep, !prep.isEmpty {
+                if !prep.keywords.isEmpty {
+                    PrepGroup(title: "이력서에 드러낼 키워드", icon: "tag", lines: [prep.keywords.joined(separator: ", ")])
+                }
+                PrepGroup(title: "강조할 경험", icon: "star", lines: prep.highlights)
+                PrepGroup(title: "예상 면접 질문", icon: "questionmark.bubble", lines: prep.questions)
+                PrepGroup(title: "지원 전에 확인할 점", icon: "checklist", lines: prep.checks)
+                if !recommendation.hasCurrentPrep {
+                    Label("이력서나 공고가 바뀌었어요. 다시 만들면 새 내용으로 정리해요.", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if recommendation.prep != nil {
+                Text("정리할 내용을 찾지 못했어요.")
+                    .foregroundStyle(.secondary)
+            }
+
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
+
+            if isPreparing {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("기기 안 AI로 정리하는 중…").foregroundStyle(.secondary)
+                }
+            } else if !recommendation.hasCurrentPrep || recommendation.prep?.isEmpty == true {
+                Button(recommendation.prep == nil ? "지원 준비 만들기" : "다시 만들기", systemImage: "sparkles", action: prepare)
+            }
+        } header: {
+            Text(showsResumeTitle ? "지원 준비 · \(recommendation.resume?.title ?? "삭제된 이력서")" : "지원 준비")
+        } footer: {
+            if recommendation.prep == nil, !isPreparing {
+                Text("이력서와 이 공고를 비교해 강조할 경험과 예상 질문을 기기 안에서 정리해요. 외부로 보내지 않아요.")
+            }
+        }
+    }
+
+    private func prepare() {
+        errorMessage = nil
+        Task {
+            do {
+                try await engine.prepare(recommendation, in: modelContext)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct PrepGroup: View {
+    let title: String
+    let icon: String
+    let lines: [String]
+
+    var body: some View {
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(title, systemImage: icon)
+                    .font(.subheadline.bold())
+                ForEach(lines, id: \.self) { line in
+                    Text("• \(line)")
+                        .font(.callout)
+                        .textSelection(.enabled)
+                }
+            }
+            .padding(.vertical, 2)
         }
     }
 }

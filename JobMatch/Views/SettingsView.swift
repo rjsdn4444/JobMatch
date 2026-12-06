@@ -5,6 +5,7 @@ struct SettingsView: View {
     @AppStorage(SearchSettings.regionCodesKey) private var regionCodes = ""
     @AppStorage(SearchSettings.maxResultsKey) private var maxResults = SearchSettings.defaultMaxResults
     @AppStorage(RecommendationEngine.aiLimitKey) private var aiLimit = RecommendationEngine.defaultAILimit
+    @AppStorage(SearchSettings.webSourcesEnabledKey) private var webSourcesEnabled = false
 
     @State private var saraminKey = ""
     @State private var connectionStatus: ConnectionStatus = .idle
@@ -56,6 +57,16 @@ struct SettingsView: View {
             } footer: {
                 Text("키워드는 쉼표로 구분하고, 키워드마다 따로 검색해요. 조건을 바꾸면 다음 수집 때 최근 \(SearchSettings.initialLookbackDays)일치를 다시 가져와요.")
             }
+
+            #if PERSONAL_SOURCES
+            Section {
+                Toggle("사람인·잡코리아 공개 검색 페이지에서 가져오기", isOn: $webSourcesEnabled)
+            } header: {
+                Text("공개 페이지 수집 (개인용)")
+            } footer: {
+                Text("로그인 없이 누구나 보는 검색 결과만 키워드당 1페이지씩(사람인 40건, 잡코리아 20건) 천천히 읽어요. 사이트 약관상 자동 수집이 제한될 수 있어 개인 조회 용도로만 쓰고, 정식 출시 빌드에는 넣지 않아요. 사람인 API 키가 있으면 사람인은 API로 가져와요.")
+            }
+            #endif
 
             Section {
                 LabeledContent("Apple 온디바이스 AI") {

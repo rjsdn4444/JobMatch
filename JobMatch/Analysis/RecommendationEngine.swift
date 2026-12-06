@@ -10,6 +10,13 @@ struct AnalysisReport: Equatable {
     /// AI를 쓸 수 없을 때 이유 (기기 미지원 등)
     var aiUnavailableReason: String?
     var errors: [String]
+    /// 지원 준비를 미리 만든 공고 수
+    var preparedCount: Int = 0
+}
+
+struct AnalyzerUnavailableError: LocalizedError {
+    var reason: String
+    var errorDescription: String? { reason }
 }
 
 /// 이력서와 공고를 비교해 추천(Recommendation)을 만든다.
@@ -17,6 +24,7 @@ struct AnalysisReport: Equatable {
 /// 1. 모든 공고 × 모든 이력서를 키워드로 빠르게 점수 매김
 /// 2. 이력서마다 키워드 점수 상위 N개만 AI가 자세히 분석
 /// 3. 이력서·공고 내용이 그대로면 이미 끝난 AI 분석은 다시 하지 않음
+/// 4. 점수가 높거나 북마크한 공고는 지원 준비 체크리스트까지 미리 만듦
 @Observable
 final class RecommendationEngine {
     /// 추천 목록에 보여줄 최소 점수
@@ -25,11 +33,17 @@ final class RecommendationEngine {
     static let minimumKeywordScoreForAI = 15
     static let aiLimitKey = "analysis.aiLimitPerResume"
     static let defaultAILimit = 20
+    /// 이 점수 이상이면 지원 준비를 미리 만든다 (북마크한 공고는 점수와 상관없이)
+    static let autoPrepMinimumScore = 70
+    /// 한 번 분석할 때 미리 만드는 지원 준비 수 (온디바이스 모델이 느려서 제한)
+    static let autoPrepLimit = 5
 
     private(set) var isAnalyzing = false
     /// AI 분석 진행 상황 (완료, 전체)
     private(set) var progress: (done: Int, total: Int)?
     private(set) var lastReport: AnalysisReport?
+    /// 지금 지원 준비를 만드는 중인 추천
+    private(set) var preparing: Set<PersistentIdentifier> = []
 
     var analyzer: any MatchAnalyzer = FoundationModelAnalyzer()
     var defaults: UserDefaults = .standard
@@ -149,6 +163,20 @@ final class RecommendationEngine {
             }
         }
 
+        // 3단계: 지원 준비
+        var prepared = 0
+        if availability.isAvailable {
+            try? context.save()
+            for recommendation in Self.prepCandidates((try? context.fetch(FetchDescriptor<Recommendation>())) ?? []) {
+                do {
+                    try await makePrep(for: recommendation)
+                    prepared += 1
+                } catch {
+                    if errors.count < 5 { errors.append("지원 준비: \(error.localizedDescription)") }
+                }
+            }
+        }
+
         do {
             try context.save()
         } catch {
@@ -160,8 +188,44 @@ final class RecommendationEngine {
             keywordScoredCount: keywordScored,
             aiAnalyzedCount: aiAnalyzed,
             aiUnavailableReason: unavailableReason,
-            errors: errors
+            errors: errors,
+            preparedCount: prepared
         )
+    }
+
+    /// 지원 준비를 미리 만들 추천: AI 분석을 마친 것 중 북마크했거나 점수가 높은 것, 북마크 먼저
+    static func prepCandidates(_ recommendations: [Recommendation]) -> [Recommendation] {
+        let eligible = recommendations.filter { recommendation in
+            guard let job = recommendation.job, !job.isHidden, recommendation.resume != nil,
+                  recommendation.method == .ai, !recommendation.hasCurrentPrep
+            else { return false }
+            return job.isBookmarked || recommendation.score >= autoPrepMinimumScore
+        }
+        let sorted = eligible.sorted { a, b in
+            let aBookmarked = a.job?.isBookmarked == true, bBookmarked = b.job?.isBookmarked == true
+            if aBookmarked != bBookmarked { return aBookmarked }
+            return a.score > b.score
+        }
+        return Array(sorted.prefix(autoPrepLimit))
+    }
+
+    /// 공고 화면에서 직접 지원 준비를 만든다(다시 만든다).
+    func prepare(_ recommendation: Recommendation, in context: ModelContext) async throws {
+        let id = recommendation.persistentModelID
+        guard !preparing.contains(id) else { return }
+        if case .unavailable(let reason) = analyzer.availability {
+            throw AnalyzerUnavailableError(reason: reason)
+        }
+        preparing.insert(id)
+        defer { preparing.remove(id) }
+        try await makePrep(for: recommendation)
+        try context.save()
+    }
+
+    private func makePrep(for recommendation: Recommendation) async throws {
+        guard let resume = recommendation.resume, let job = recommendation.job else { return }
+        let profile = try await resumeProfile(for: resume)
+        recommendation.prep = try await analyzer.prepare(profile: profile, job: job.snapshot)
     }
 
     /// 이력서 프로필은 내용이 바뀔 때만 새로 만든다.

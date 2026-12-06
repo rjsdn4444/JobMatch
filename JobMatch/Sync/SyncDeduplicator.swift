@@ -47,7 +47,13 @@ enum SyncDeduplicator {
         }
         for group in grouped.values where group.count > 1 {
             let sorted = group.sorted(by: isPreferred)
+            let keeper = sorted[0]
             for duplicate in sorted.dropFirst() {
+                // 다른 기기에서 만든 지원 준비는 남기는 쪽으로 옮긴다
+                if !keeper.hasCurrentPrep, duplicate.hasCurrentPrep, duplicate.inputFingerprint == keeper.inputFingerprint {
+                    keeper.prepJSON = duplicate.prepJSON
+                    keeper.prepFingerprint = duplicate.prepFingerprint
+                }
                 context.delete(duplicate)
                 result.removedRecommendations += 1
             }

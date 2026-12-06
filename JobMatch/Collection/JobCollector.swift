@@ -22,6 +22,8 @@ final class JobCollector {
     /// 테스트에서 가짜 출처를 넣을 수 있게 분리. 기본값은 키체인에 키가 있는 출처들.
     var makeProviders: () -> (providers: [any JobProvider], missing: [JobSource]) = JobCollector.configuredProviders
     var defaults: UserDefaults = .standard
+    /// 링크 가져오기에 쓰는 네트워크 (테스트에서 바꿔 끼운다)
+    @ObservationIgnored var linkFetch: WebPage.Fetch = WebPage.defaultFetch
 
     func collect(into context: ModelContext, now: Date = .now) async {
         guard !isCollecting else { return }
@@ -63,10 +65,44 @@ final class JobCollector {
     }
 
     nonisolated static func configuredProviders() -> (providers: [any JobProvider], missing: [JobSource]) {
-        if let key = Keychain.string(for: Keychain.Account.saraminAccessKey), !key.isEmpty {
-            return ([SaraminProvider(accessKey: key)], [])
+        providers(
+            saraminKey: Keychain.string(for: Keychain.Account.saraminAccessKey),
+            webSourcesEnabled: SearchSettings.webSourcesEnabled()
+        )
+    }
+
+    /// 사람인은 API 키가 있으면 API, 없으면 (켜져 있을 때) 공개 검색 페이지를 쓴다.
+    /// 잡코리아는 공개 검색 페이지만 있다.
+    nonisolated static func providers(saraminKey: String?, webSourcesEnabled: Bool) -> (providers: [any JobProvider], missing: [JobSource]) {
+        var providers: [any JobProvider] = []
+        var missing: [JobSource] = []
+        if let saraminKey, !saraminKey.isEmpty {
+            providers.append(SaraminProvider(accessKey: saraminKey))
+        } else if webSourcesEnabled {
+            providers.append(SaraminWebProvider())
+        } else {
+            missing.append(.saramin)
         }
-        return ([], [.saramin])
+        if webSourcesEnabled {
+            providers.append(JobKoreaWebProvider())
+        }
+        return (providers, missing)
+    }
+
+    /// 붙여넣은 링크의 공고를 저장하고 북마크한다. 이미 있으면 내용만 갱신한다.
+    func importLink(_ text: String, into context: ModelContext, now: Date = .now) async throws -> JobPosting {
+        let fetched = try await LinkImporter.importJob(from: text, fetch: linkFetch, now: now)
+        try Self.merge([fetched], into: context, now: now)
+        let sourceRaw = fetched.source.rawValue
+        let externalID = fetched.externalID
+        let descriptor = FetchDescriptor<JobPosting>(predicate: #Predicate {
+            $0.sourceRaw == sourceRaw && $0.externalID == externalID
+        })
+        guard let job = try context.fetch(descriptor).first else { throw LinkImporter.ImportError.notAJobPage }
+        job.isBookmarked = true
+        job.isHidden = false
+        try context.save()
+        return job
     }
 
     /// 받아온 공고를 저장한다. 이미 있는 공고(같은 출처+ID)는 내용만 갱신하고,

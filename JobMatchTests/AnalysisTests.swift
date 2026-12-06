@@ -106,13 +106,16 @@ struct ExperienceCheckTests {
 private actor CallLog {
     var summaries = 0
     var assessed: [String] = []
+    var prepared: [String] = []
     func summarized() { summaries += 1 }
+    func prepared(_ title: String) { prepared.append(title) }
     func assessed(_ title: String) { assessed.append(title) }
 }
 
 private struct StubAnalyzer: MatchAnalyzer {
     var availability: AnalyzerAvailability = .available
     var failingTitle: String?
+    var score = 88
     let log = CallLog()
 
     func summarizeResume(_ text: String) async throws -> String {
@@ -123,7 +126,12 @@ private struct StubAnalyzer: MatchAnalyzer {
     func assess(profile: String, job: JobSnapshot) async throws -> MatchAssessmentResult {
         if job.title == failingTitle { throw JobProviderError.server("모델 오류") }
         await log.assessed(job.title)
-        return MatchAssessmentResult(score: 88, reasons: ["Kotlin 일치"], gaps: ["Kafka 확인"])
+        return MatchAssessmentResult(score: score, reasons: ["Kotlin 일치"], gaps: ["Kafka 확인"])
+    }
+
+    func prepare(profile: String, job: JobSnapshot) async throws -> ApplicationPrep {
+        await log.prepared(job.title)
+        return ApplicationPrep(keywords: ["Kotlin"], highlights: ["주문 API 개발"], questions: ["트래픽 대응 경험은?"], checks: ["Kafka 경험 확인"])
     }
 }
 
@@ -243,6 +251,82 @@ struct RecommendationEngineTests {
         await engine.analyze(in: context)
 
         #expect(try recommendations().isEmpty)
+    }
+
+    @Test func preparesHighScoringJobsAutomaticallyOnce() async throws {
+        let resume = Resume(title: "백엔드", content: backendResume)
+        context.insert(resume)
+        addJob("백엔드 개발자", summary: "키워드: Kotlin, Spring Boot")
+        let analyzer = StubAnalyzer()
+        let engine = makeEngine(analyzer)
+
+        await engine.analyze(in: context)
+        let rec = try #require(try recommendations().first)
+        #expect(rec.hasCurrentPrep)
+        #expect(rec.prep?.questions == ["트래픽 대응 경험은?"])
+        #expect(engine.lastReport?.preparedCount == 1)
+
+        // 내용이 그대로면 다시 만들지 않는다
+        await engine.analyze(in: context)
+        #expect(await analyzer.log.prepared.count == 1)
+
+        // 이력서가 바뀌면 다시 분석하고 지원 준비도 새로 만든다
+        resume.content += "\nKafka 운영 경험"
+        await engine.analyze(in: context)
+        #expect(await analyzer.log.prepared.count == 2)
+    }
+
+    @Test func lowScoringJobsArePreparedOnlyWhenBookmarked() async throws {
+        context.insert(Resume(title: "백엔드", content: backendResume))
+        addJob("백엔드 개발자", summary: "키워드: Kotlin, Spring Boot")
+        let bookmarked = addJob("결제 서버", summary: "키워드: Kotlin, Spring")
+        bookmarked.isBookmarked = true
+        let analyzer = StubAnalyzer(score: 60)
+        let engine = makeEngine(analyzer)
+
+        await engine.analyze(in: context)
+
+        #expect(await analyzer.log.prepared == ["결제 서버"])
+    }
+
+    @Test func prepCandidatesPutBookmarksFirstAndAreLimited() throws {
+        let resume = Resume(title: "백엔드", content: backendResume)
+        context.insert(resume)
+        var all: [Recommendation] = []
+        for index in 0..<8 {
+            let job = addJob("공고 \(index)", summary: "")
+            job.isBookmarked = index == 7
+            let rec = Recommendation(score: 70 + index, reasons: "", method: .ai, resume: resume, job: job)
+            context.insert(rec)
+            all.append(rec)
+        }
+        all[0].method = .keyword  // AI 분석 전이면 제외
+
+        let picked = RecommendationEngine.prepCandidates(all).map { $0.job?.title }
+        #expect(picked == ["공고 7", "공고 6", "공고 5", "공고 4", "공고 3"])
+    }
+
+    @Test func manualPrepReportsUnavailableModel() async throws {
+        let resume = Resume(title: "백엔드", content: backendResume)
+        context.insert(resume)
+        let rec = Recommendation(score: 40, reasons: "", resume: resume, job: addJob("백엔드", summary: ""))
+        context.insert(rec)
+        let engine = makeEngine(StubAnalyzer(availability: .unavailable("Apple Intelligence 꺼짐")))
+
+        await #expect(throws: AnalyzerUnavailableError.self) {
+            try await engine.prepare(rec, in: context)
+        }
+        #expect(rec.prep == nil)
+
+        engine.analyzer = StubAnalyzer()
+        try await engine.prepare(rec, in: context)
+        #expect(rec.hasCurrentPrep)
+        #expect(engine.preparing.isEmpty)
+    }
+
+    @Test func prepKeywordsMustAppearInProfile() {
+        let kept = FoundationModelAnalyzer.grounded(["Kotlin", "kafka", "Go"], in: "기술: Kotlin, Kafka")
+        #expect(kept == ["Kotlin", "kafka"])
     }
 
     @Test func fingerprintIsStable() {

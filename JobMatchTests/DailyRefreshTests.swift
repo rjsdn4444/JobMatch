@@ -75,6 +75,9 @@ private struct FixedAnalyzer: MatchAnalyzer {
     func assess(profile: String, job: JobSnapshot) async throws -> MatchAssessmentResult {
         MatchAssessmentResult(score: job.title.contains("백엔드") ? 85 : 40, reasons: ["일치"], gaps: [])
     }
+    func prepare(profile: String, job: JobSnapshot) async throws -> ApplicationPrep {
+        ApplicationPrep(questions: ["질문"])
+    }
 }
 
 @Suite("매일 자동 실행")
