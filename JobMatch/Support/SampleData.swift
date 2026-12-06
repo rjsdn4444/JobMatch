@@ -86,4 +86,12 @@ enum SampleData {
         insert(into: container.mainContext)
         return container
     }()
+
+    /// SwiftUI 프리뷰용 수집·분석 객체 (실제로 수집하지 않음)
+    @MainActor
+    static let previewRefresh = DailyRefresh(
+        container: previewContainer,
+        collector: JobCollector(),
+        engine: RecommendationEngine()
+    )
 }

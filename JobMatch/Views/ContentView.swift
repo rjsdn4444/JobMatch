@@ -89,7 +89,8 @@ struct ContentView: View {
 
 #Preview {
     ContentView()
-        .environment(JobCollector())
-        .environment(RecommendationEngine())
+        .environment(SampleData.previewRefresh.collector)
+        .environment(SampleData.previewRefresh.engine)
+        .environment(SampleData.previewRefresh)
         .modelContainer(SampleData.previewContainer)
 }

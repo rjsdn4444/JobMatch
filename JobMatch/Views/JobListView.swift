@@ -27,6 +27,7 @@ struct JobListView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(JobCollector.self) private var collector
     @Environment(RecommendationEngine.self) private var engine
+    @Environment(DailyRefresh.self) private var refresh
     @Query(
         filter: #Predicate<JobPosting> { !$0.isHidden },
         sort: \JobPosting.collectedAt,
@@ -100,10 +101,7 @@ struct JobListView: View {
                         .controlSize(.small)
                 } else {
                     Button("지금 수집", systemImage: "arrow.clockwise") {
-                        Task {
-                            await collector.collect(into: modelContext)
-                            await engine.analyze(in: modelContext)
-                        }
+                        Task { await refresh.refresh(trigger: .manual) }
                     }
                     .keyboardShortcut("r", modifiers: .command)
                 }
@@ -125,7 +123,7 @@ struct JobListView: View {
     }
 
     private var isBusy: Bool {
-        collector.isCollecting || engine.isAnalyzing
+        refresh.isBusy
     }
 }
 
@@ -270,7 +268,8 @@ struct ScoreBadge: View {
     NavigationStack {
         JobListView(filter: .recommended)
     }
-    .environment(JobCollector())
-    .environment(RecommendationEngine())
+    .environment(SampleData.previewRefresh.collector)
+    .environment(SampleData.previewRefresh.engine)
+    .environment(SampleData.previewRefresh)
     .modelContainer(SampleData.previewContainer)
 }

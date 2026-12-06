@@ -79,6 +79,10 @@ struct SettingsView: View {
                 Text("모든 공고는 키워드로 먼저 점수를 매기고, 그중 상위 공고만 AI가 자세히 분석해요. 공고 1건에 2~3초 걸리고, 이력서는 기기 밖으로 나가지 않아요.")
             }
 
+            #if os(macOS)
+            AutoRefreshSection()
+            #endif
+
             Section("수집 기록") {
                 LabeledContent("마지막 성공") {
                     if let date = SearchSettings.lastCollectedAt() {

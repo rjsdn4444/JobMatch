@@ -26,6 +26,8 @@ final class JobPosting {
 
     var isBookmarked: Bool = false
     var isHidden: Bool = false
+    /// 새 추천 알림을 보낸 시각 (같은 공고를 두 번 알리지 않기 위해)
+    var notifiedAt: Date?
 
     @Relationship(deleteRule: .cascade, inverse: \Recommendation.job)
     var recommendations: [Recommendation]? = []
