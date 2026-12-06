@@ -136,7 +136,7 @@ struct RecommendationEngineTests {
     init() throws {
         let container = try ModelContainer(
             for: Resume.self, JobPosting.self, Recommendation.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         )
         context = ModelContext(container)
         let name = "RecommendationEngineTests-\(UUID().uuidString)"

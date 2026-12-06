@@ -81,7 +81,7 @@ enum SampleData {
     static let previewContainer: ModelContainer = {
         let container = try! ModelContainer(
             for: Resume.self, JobPosting.self, Recommendation.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         )
         insert(into: container.mainContext)
         return container

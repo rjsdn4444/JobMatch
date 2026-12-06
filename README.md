@@ -29,18 +29,20 @@ open JobMatch.xcodeproj
 
 ⌘R로 실행, ⌘U로 테스트합니다.
 
-## iCloud 동기화 켜기
+## iCloud 동기화
 
-Mac이 매일 수집·분석한 결과를 iPhone에서 보려면 iCloud(CloudKit) 동기화가 필요합니다.
-CloudKit은 유료 Apple Developer Program 계정으로 서명해야 쓸 수 있어서 기본값은 꺼져 있습니다.
+Mac이 매일 수집·분석한 결과는 iCloud(CloudKit) 개인 데이터베이스로 같은 Apple 계정의 iPhone에 동기화됩니다.
 
-1. Apple Developer Program에 가입하고 Xcode → Settings → Accounts에 Apple 계정을 추가합니다.
-2. JobMatch 타깃 → Signing & Capabilities에서 Team을 고릅니다. 번들 ID가 이미 쓰이고 있다면 바꾸고, 바꾼 경우 `CloudSync.containerIdentifier`도 같이 바꿉니다.
-3. `+ Capability`로 다음을 추가합니다.
-   - **iCloud**: CloudKit을 켜고 컨테이너 `iCloud.com.gonwoo.JobMatch`를 추가합니다.
-   - **Background Modes** (iOS): Remote notifications를 켭니다.
-   - **Push Notifications**
-4. Build Settings → Active Compilation Conditions(Debug와 Release 모두)에 `ICLOUD_SYNC`를 추가합니다.
-5. Mac과 iPhone을 같은 Apple 계정으로 iCloud에 로그인하고 앱을 실행합니다. 설정 → iCloud 동기화가 "켜짐"이면 됩니다.
+- 컨테이너: `iCloud.com.gonwoo.JobMatch` (`CloudSync.containerIdentifier`)
+- 권한 파일: `JobMatch-iOS.entitlements`, `JobMatch-macOS.entitlements`
+- iOS는 `JobMatch-iOS-Info.plist`의 Remote notifications로 백그라운드에서 변경을 받습니다.
+- `ICLOUD_SYNC` 컴파일 조건을 빼면 동기화 없이 로컬에만 저장합니다. 테스트 실행 중에는 항상 꺼집니다.
+- 테스트·프리뷰의 메모리 저장소는 `cloudKitDatabase: .none`을 명시해야 합니다. 기본값 `.automatic`은 권한 파일의 컨테이너를 쓰려고 합니다.
 
-동기화를 켜면 기존 로컬 데이터가 iCloud로 올라갑니다. CloudKit은 unique 제약을 지원하지 않으므로, 두 기기에서 같은 공고가 생기면 `SyncDeduplicator`가 자동 수집 전과 앱이 앞으로 올 때 하나로 합칩니다.
+빌드하려면 유료 Apple Developer Program 계정이 Xcode에 추가되어 있어야 합니다. 처음 빌드할 때 기기 등록이 필요하면 다음 명령을 씁니다.
+
+```bash
+xcodebuild build -scheme JobMatch -destination 'platform=macOS' -allowProvisioningUpdates -allowProvisioningDeviceRegistration
+```
+
+CloudKit은 unique 제약을 지원하지 않으므로, 두 기기에서 같은 공고가 생기면 `SyncDeduplicator`가 자동 수집 전과 앱이 앞으로 올 때 하나로 합칩니다.

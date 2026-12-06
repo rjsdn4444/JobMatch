@@ -8,6 +8,7 @@ struct SettingsView: View {
 
     @State private var saraminKey = ""
     @State private var connectionStatus: ConnectionStatus = .idle
+    @State private var cloudStatus = "확인 중…"
 
     private enum ConnectionStatus: Equatable {
         case idle, testing, success(Int), failure(String)
@@ -84,8 +85,9 @@ struct SettingsView: View {
             #endif
 
             Section("iCloud 동기화") {
-                Text(CloudSync.statusDescription)
+                Text(cloudStatus)
                     .foregroundStyle(.secondary)
+                    .task { cloudStatus = await CloudSync.statusDescription() }
             }
 
             Section("수집 기록") {

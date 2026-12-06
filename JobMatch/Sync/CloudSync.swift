@@ -1,3 +1,4 @@
+import CloudKit
 import Foundation
 import SwiftData
 
@@ -13,7 +14,8 @@ enum CloudSync {
 
     static var isEnabled: Bool {
         #if ICLOUD_SYNC
-        true
+        // 테스트 실행 중에는 실제 iCloud 데이터를 건드리지 않는다
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
         #else
         false
         #endif
@@ -26,14 +28,31 @@ enum CloudSync {
         )
     }
 
-    /// 설정 화면에 보여줄 상태 설명
-    static var statusDescription: String {
+    /// 설정 화면에 보여줄 상태 설명. iCloud 계정 상태를 실제로 물어본다.
+    ///
+    /// 주의: macOS 27에서 앱이 CloudKit을 직접 링크하지 않고 SwiftData로만 쓰면
+    /// 실행 직후 `deny mach-lookup com.apple.cloudd`로 동기화 설정이 실패하는 경우가 있었다
+    /// (2026-12-06, 링크 없이 4회 모두 실패, 링크 후 3회 모두 성공).
+    /// 이 함수가 CloudKit을 직접 쓰므로 지우거나 옮길 때 동기화가 다시 되는지 확인할 것.
+    static func statusDescription() async -> String {
         guard isEnabled else {
             return "꺼짐 · Apple Developer 계정으로 서명해야 켤 수 있어요."
         }
-        guard FileManager.default.ubiquityIdentityToken != nil else {
-            return "iCloud에 로그인되어 있지 않아 이 기기에만 저장돼요."
+        do {
+            switch try await CKContainer(identifier: containerIdentifier).accountStatus() {
+            case .available:
+                return "켜짐 · 같은 Apple 계정의 iPhone·Mac과 동기화돼요."
+            case .noAccount:
+                return "iCloud에 로그인되어 있지 않아 이 기기에만 저장돼요."
+            case .restricted:
+                return "iCloud 사용이 제한되어 있어 이 기기에만 저장돼요."
+            case .temporarilyUnavailable:
+                return "iCloud에 잠시 연결할 수 없어요. 잠시 후 다시 시도해요."
+            default:
+                return "iCloud 상태를 확인할 수 없어요."
+            }
+        } catch {
+            return "iCloud에 연결하지 못했어요: \(error.localizedDescription)"
         }
-        return "켜짐 · 같은 Apple 계정의 iPhone·Mac과 동기화돼요."
     }
 }

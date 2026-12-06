@@ -12,7 +12,7 @@ struct SyncDeduplicatorTests {
     init() throws {
         container = try ModelContainer(
             for: Resume.self, JobPosting.self, Recommendation.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         )
     }
 
