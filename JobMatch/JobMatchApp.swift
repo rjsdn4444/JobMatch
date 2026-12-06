@@ -12,7 +12,7 @@ struct JobMatchApp: App {
     init() {
         let schema = Schema([Resume.self, JobPosting.self, Recommendation.self])
         // iCloud 동기화는 6단계에서 켠다. 그 전까지는 기기 안에만 저장.
-        let configuration = ModelConfiguration(schema: schema, cloudKitDatabase: .none)
+        let configuration = CloudSync.configuration(schema: schema)
         let container: ModelContainer
         do {
             container = try ModelContainer(for: schema, configurations: [configuration])

@@ -31,6 +31,8 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
 struct ContentView: View {
     @State private var selection: SidebarItem? = .recommended
     @State private var isShowingSettings = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.modelContext) private var modelContext
 
     var body: some View {
         NavigationSplitView {
@@ -83,6 +85,12 @@ struct ContentView: View {
             }
             // 메뉴를 바꿀 때 이전 화면의 내비게이션 스택이 남지 않도록
             .id(selection)
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            // 앱이 꺼져 있는 동안 다른 기기에서 동기화된 중복 정리
+            if phase == .active, CloudSync.isEnabled {
+                _ = try? SyncDeduplicator.run(in: modelContext)
+            }
         }
     }
 }

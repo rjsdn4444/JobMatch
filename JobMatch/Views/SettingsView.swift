@@ -83,6 +83,11 @@ struct SettingsView: View {
             AutoRefreshSection()
             #endif
 
+            Section("iCloud 동기화") {
+                Text(CloudSync.statusDescription)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("수집 기록") {
                 LabeledContent("마지막 성공") {
                     if let date = SearchSettings.lastCollectedAt() {

@@ -102,6 +102,8 @@ final class DailyRefresh {
         defer { isRunning = false }
 
         let context = container.mainContext
+        // 다른 기기에서 동기화된 중복을 먼저 정리해야 같은 공고를 두 번 분석·알림하지 않는다
+        _ = try? SyncDeduplicator.run(in: context)
         await collector.collect(into: context, now: now)
         await engine.analyze(in: context, now: now)
         // 수동 실행에서도 표시해 둬야 나중에 자동 실행 때 같은 공고를 또 알리지 않는다
