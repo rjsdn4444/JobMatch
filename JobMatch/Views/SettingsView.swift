@@ -6,6 +6,7 @@ struct SettingsView: View {
     @AppStorage(SearchSettings.maxResultsKey) private var maxResults = SearchSettings.defaultMaxResults
     @AppStorage(RecommendationEngine.aiLimitKey) private var aiLimit = RecommendationEngine.defaultAILimit
     @AppStorage(SearchSettings.webSourcesEnabledKey) private var webSourcesEnabled = true
+    @AppStorage(SearchSettings.imageReadingEnabledKey) private var imageReadingEnabled = false
 
     @State private var saraminKey = ""
     @State private var connectionStatus: ConnectionStatus = .idle
@@ -39,10 +40,15 @@ struct SettingsView: View {
             #if PERSONAL_SOURCES
             Section {
                 Toggle("사람인·잡코리아 공개 검색 페이지에서 가져오기", isOn: $webSourcesEnabled)
+                Toggle("이미지로 된 공고 본문도 읽기", isOn: $imageReadingEnabled)
+                    .disabled(!webSourcesEnabled)
             } header: {
                 Text("공개 페이지 수집 (개인용)")
             } footer: {
-                Text("로그인 없이 누구나 보는 검색 결과만 키워드당 1페이지씩(사람인 40건, 잡코리아 20건) 천천히 읽어요. 사이트 약관상 자동 수집이 제한될 수 있어 개인 조회 용도로만 쓰고, 정식 출시 빌드에는 넣지 않아요.")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("로그인 없이 누구나 보는 검색 결과만 키워드당 1페이지씩(사람인 40건, 잡코리아 20건) 천천히 읽어요. 사이트 약관상 자동 수집이 제한될 수 있어 개인 조회 용도로만 쓰고, 정식 출시 빌드에는 넣지 않아요.")
+                    Text("이미지 본문 읽기: AI가 분석할 상위 공고 중 본문이 이미지뿐인 공고만, 공고당 이미지 4장까지 받아 기기 안에서 글자를 읽어요. 두 사이트의 이미지 서버는 robots.txt로 자동 접근을 막고 있어서, 켜면 그 규칙을 따르지 않게 돼요. 접속이 막힐 수 있다는 점을 알고 켜 주세요.")
+                }
             }
             #endif
 

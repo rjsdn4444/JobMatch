@@ -8,6 +8,7 @@ nonisolated enum SearchSettings {
     static let lastCollectedAtKey = "collect.lastCollectedAt"
     /// 사람인·잡코리아 공개 검색 페이지에서도 가져올지 (개인용, 기본 꺼짐)
     static let webSourcesEnabledKey = "search.webSourcesEnabled"
+    static let imageReadingEnabledKey = "search.readsDetailImages"
 
     /// 개인용 빌드에만 공개 페이지 수집 기능이 들어간다 (정식 출시 빌드에서는 PERSONAL_SOURCES를 뺀다).
     static var webSourcesAvailable: Bool {
@@ -21,6 +22,11 @@ nonisolated enum SearchSettings {
     static func webSourcesEnabled(defaults: UserDefaults = .standard) -> Bool {
         // 개인용 빌드에서는 기본으로 켠다 (사람인 API 키를 기대하지 않는다)
         webSourcesAvailable && (defaults.object(forKey: webSourcesEnabledKey) as? Bool ?? true)
+    }
+
+    /// 이미지로 된 공고 본문도 기기 안에서 읽을지 (개인용, 직접 켤 때만)
+    static func imageReadingEnabled(defaults: UserDefaults = .standard) -> Bool {
+        webSourcesEnabled(defaults: defaults) && defaults.bool(forKey: imageReadingEnabledKey)
     }
 
     static let defaultMaxResults = 110

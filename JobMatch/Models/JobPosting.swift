@@ -23,6 +23,8 @@ final class JobPosting {
     var detailText: String = ""
     /// 상세 페이지를 읽어 본 시각 (본문이 없어도 다시 읽지 않기 위해)
     var detailCheckedAt: Date?
+    /// 본문 이미지까지 읽어 본 시각 (이미지 읽기를 나중에 켜면 그때 다시 읽기 위해)
+    var detailImagesCheckedAt: Date?
 
     var postedAt: Date?
     var deadline: Date?

@@ -140,14 +140,15 @@ private struct StubAnalyzer: MatchAnalyzer {
 
 private actor FetchLog {
     var count = 0
-    func fetched() { count += 1 }
+    var readImages: [Bool] = []
+    func fetched(readImages flag: Bool) { count += 1; readImages.append(flag) }
 }
 
 private struct StubDetailFetcher: JobDetailFetching {
     var text: String?
     let log = FetchLog()
-    func detailText(source: JobSource, externalID: String) async throws -> String? {
-        await log.fetched()
+    func detailText(source: JobSource, externalID: String, readImages: Bool) async throws -> String? {
+        await log.fetched(readImages: readImages)
         return text
     }
 }
@@ -377,6 +378,33 @@ struct RecommendationEngineTests {
 
         #expect(job.detailCheckedAt == nil)
         #expect(await fetcher.log.count == 0)
+    }
+
+    @Test func retriesImageOnlyJobsAfterImageReadingIsTurnedOn() async throws {
+        context.insert(Resume(title: "백엔드", content: backendResume))
+        let job = addJob("백엔드 개발자", summary: "키워드: Kotlin, Spring Boot")
+        let analyzer = StubAnalyzer()
+        let engine = makeEngine(analyzer)
+        engine.detailFetcher = StubDetailFetcher(text: nil)  // 이미지뿐이라 글이 없음
+
+        await engine.analyze(in: context)
+        #expect(job.detailCheckedAt != nil)
+        #expect(job.detailImagesCheckedAt == nil)
+
+        defaults.set(true, forKey: SearchSettings.imageReadingEnabledKey)
+        let fetcher = StubDetailFetcher(text: "이미지에서 읽은 담당업무와 자격요건")
+        engine.detailFetcher = fetcher
+        // 이미지로 읽은 본문이 생기면 공고 내용이 바뀐 것이라 다시 분석한다
+        await engine.analyze(in: context)
+
+        #expect(await fetcher.log.readImages == [true])
+        #expect(job.detailText.hasPrefix("이미지에서"))
+        #expect(job.detailImagesCheckedAt != nil)
+        #expect(await analyzer.log.assessed.count == 2)
+
+        // 이미 이미지까지 본 공고는 다시 받지 않는다
+        await engine.analyze(in: context)
+        #expect(await fetcher.log.count == 1)
     }
 
     @Test func subScoresCombineAndBlendWithKeywords() {

@@ -392,6 +392,46 @@ struct JobDetailFetcherTests {
         #expect(JobDetailFetcher.bodyURL(source: .saramin, externalID: "link-abc") == nil)
     }
 
+    @Test func findsBodyImages() {
+        let html = """
+        <img src="https://www.jobkorea.co.kr/img/logo.png">
+        <!-- <img src="https://file1.jobkorea.co.kr/old.png"> -->
+        <img alt="공고" src="http://file1.jobkorea.co.kr/Mng/2026/12/a_0001(1).jpg">
+        <img src="https://file1.jobkorea.co.kr/Mng/2026/12/a_0001(1).jpg">
+        <img src="/Mng/b.png"><img src="data:image/png;base64,AAAA">
+        <img src="https://x/c.png"><img src="https://x/d.png"><img src="https://x/e.png">
+        """
+        let urls = JobDetailFetcher.imageURLs(in: html, base: URL(string: "https://www.jobkorea.co.kr/Recruit/GI_Read_Comt_Ifrm?Gno=1")!)
+        #expect(urls.map(\.absoluteString) == [
+            "https://file1.jobkorea.co.kr/Mng/2026/12/a_0001(1).jpg",
+            "https://www.jobkorea.co.kr/Mng/b.png",
+            "https://x/c.png",
+            "https://x/d.png",
+        ])
+    }
+
+    @Test func readsImagesOnlyWhenAskedAndTextIsMissing() async throws {
+        let page = "<html><body><h1>채용공고 상세</h1><img src=\"https://pds.saramin.co.kr/recruit/a.png\"></body></html>"
+        var fetcher = JobDetailFetcher()
+        fetcher.imageDelay = .zero
+        fetcher.fetchPage = { request in
+            let url = request.url!
+            #expect(request.value(forHTTPHeaderField: "User-Agent") == WebPage.userAgent)
+            let body = url.host == "pds.saramin.co.kr" ? Data([0x89, 0x50]) : Data(page.utf8)
+            return (body, response(url))
+        }
+        fetcher.recognizeText = { _ in String(repeating: "담당업무 디지털 광고 플래닝 ", count: 10) }
+
+        #expect(try await fetcher.detailText(source: .saramin, externalID: "1", readImages: false) == nil)
+        let text = try await fetcher.detailText(source: .saramin, externalID: "1", readImages: true)
+        #expect(text?.hasPrefix("담당업무 디지털 광고") == true)
+    }
+
+    @Test func dropsRepeatedLinesFromOverlappingTiles() {
+        #expect(ImageTextRecognizer.removingOverlapRepeats(["자격요건", "경력 3년", "경력 3년", " ", "우대사항", "자격요건"])
+                == ["자격요건", "경력 3년", "우대사항"])
+    }
+
     @Test func extractsTextAndDropsImageOnlyPages() {
         let imageOnly = "<html><body><h1>채용공고 상세</h1><img src=\"https://pds.saramin.co.kr/a.png\"></body></html>"
         #expect(JobDetailFetcher.extract(imageOnly) == nil)

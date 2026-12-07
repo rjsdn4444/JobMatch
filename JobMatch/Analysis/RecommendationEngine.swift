@@ -84,6 +84,19 @@ final class RecommendationEngine {
             return
         }
 
+        // 0단계: 이미지 읽기를 새로 켰으면, 이미 AI 분석이 끝난 이미지 공고도 본문을 읽는다.
+        // 본문이 생기면 공고 내용이 바뀐 것이라 1단계에서 자연히 다시 분석 대상이 된다.
+        let detailsEnabled = analyzer.availability.isAvailable && detailFetcher != nil
+            && SearchSettings.webSourcesEnabled(defaults: defaults)
+        let readImages = SearchSettings.imageReadingEnabled(defaults: defaults)
+        var detailFetched = 0
+        if detailsEnabled, readImages {
+            let analyzed = jobs.filter { job in
+                (job.recommendations ?? []).contains { $0.method == .ai } && job.detailCheckedAt != nil
+            }
+            detailFetched += await fetchDetails(for: analyzed, readImages: true, now: now)
+        }
+
         // 1단계: 키워드 점수
         var keywordScored = 0
         var aiQueue: [(resume: Resume, recommendation: Recommendation, keywordScore: Int)] = []
@@ -134,31 +147,9 @@ final class RecommendationEngine {
         try? context.save()
 
         // 1.5단계: AI가 볼 공고는 상세 본문을 읽어 둔다
-        var detailFetched = 0
-        if analyzer.availability.isAvailable, let detailFetcher, SearchSettings.webSourcesEnabled(defaults: defaults) {
-            var seen = Set<PersistentIdentifier>()
-            let jobsToFetch = aiQueue.compactMap(\.recommendation.job)
-                .filter { $0.detailCheckedAt == nil && seen.insert($0.persistentModelID).inserted }
-                .prefix(Self.detailFetchLimit)
-            for (index, job) in jobsToFetch.enumerated() {
-                if index > 0 { try? await Task.sleep(for: detailDelay) }
-                do {
-                    if let text = try await detailFetcher.detailText(source: job.source, externalID: job.externalID) {
-                        job.detailText = text
-                        detailFetched += 1
-                    }
-                    job.detailCheckedAt = now
-                    // 본문이 바뀌었으니 곧 분석할 추천의 지문을 새로 맞춘다.
-                    // 이미 끝난 다른 이력서의 AI 분석은 그대로 두어 다음에 본문을 보고 다시 분석하게 한다.
-                    for recommendation in job.recommendations ?? [] where recommendation.method == .keyword {
-                        guard let resume = recommendation.resume else { continue }
-                        recommendation.inputFingerprint = Self.fingerprint(for: resume, job: job)
-                    }
-                } catch {
-                    // 읽지 못하면 검색 결과 정보만으로 분석한다. 다음 분석 때 다시 시도한다.
-                    continue
-                }
-            }
+        if detailsEnabled {
+            let queued = aiQueue.compactMap(\.recommendation.job)
+            detailFetched += await fetchDetails(for: queued, readImages: readImages, now: now)
             try? context.save()
         }
 
@@ -230,6 +221,42 @@ final class RecommendationEngine {
             preparedCount: prepared,
             detailFetchedCount: detailFetched
         )
+    }
+
+    /// 상세 본문을 아직 안 읽었거나, 글이 없던 공고를 이미지 읽기를 켠 뒤 다시 보지 않은 공고만 읽는다.
+    /// 새로 본문을 얻은 공고 수를 돌려준다.
+    private func fetchDetails(for jobs: [JobPosting], readImages: Bool, now: Date) async -> Int {
+        guard let detailFetcher else { return 0 }
+        var seen = Set<PersistentIdentifier>()
+        let targets = jobs.filter { job in
+            let needsText = job.detailCheckedAt == nil
+            let needsImages = readImages && job.detailText.isEmpty && job.detailImagesCheckedAt == nil
+            return (needsText || needsImages) && seen.insert(job.persistentModelID).inserted
+        }
+        .prefix(Self.detailFetchLimit)
+
+        var fetched = 0
+        for (index, job) in targets.enumerated() {
+            if index > 0 { try? await Task.sleep(for: detailDelay) }
+            do {
+                if let text = try await detailFetcher.detailText(source: job.source, externalID: job.externalID, readImages: readImages) {
+                    job.detailText = text
+                    fetched += 1
+                }
+                job.detailCheckedAt = now
+                if readImages { job.detailImagesCheckedAt = now }
+                // 본문이 바뀌었으니 곧 분석할 추천의 지문을 새로 맞춘다.
+                // 이미 끝난 AI 분석은 그대로 두어 다음에 본문을 보고 다시 분석하게 한다.
+                for recommendation in job.recommendations ?? [] where recommendation.method == .keyword {
+                    guard let resume = recommendation.resume else { continue }
+                    recommendation.inputFingerprint = Self.fingerprint(for: resume, job: job)
+                }
+            } catch {
+                // 읽지 못하면 검색 결과 정보만으로 분석한다. 다음 분석 때 다시 시도한다.
+                continue
+            }
+        }
+        return fetched
     }
 
     /// 지원 준비를 미리 만들 추천: AI 분석을 마친 것 중 북마크했거나 점수가 높은 것, 북마크 먼저
