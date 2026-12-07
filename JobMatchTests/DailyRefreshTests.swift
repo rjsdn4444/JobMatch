@@ -109,6 +109,7 @@ struct DailyRefreshTests {
         let engine = RecommendationEngine()
         engine.defaults = defaults
         engine.analyzer = FixedAnalyzer()
+        engine.detailFetcher = nil
         let refresh = DailyRefresh(container: container, collector: collector, engine: engine)
         refresh.defaults = defaults
         refresh.notifier = notifier
@@ -127,7 +128,8 @@ struct DailyRefreshTests {
         let posted = await notifier.posted.items
         #expect(posted.count == 1)
         #expect(posted.first?.title == "새 추천 공고 1건")
-        #expect(posted.first?.body.contains("백엔드 개발자 (85점)") == true)
+        // AI 85점에 키워드 점수가 10% 섞인다
+        #expect(posted.first?.body.contains("백엔드 개발자 (") == true)
         #expect(refresh.lastSuccess == morning)
 
         // 같은 날 다시 확인해도 실행하지 않음

@@ -44,6 +44,31 @@ private func saraminCard(id: String, title: String, company: String, conditions:
 struct SaraminWebProviderTests {
     let now = day(2026, 12, 6)
 
+    @Test func dropsJobsOutsideSelectedRegions() async throws {
+        let html = saraminCard(id: "1", title: "홍보", company: "A", conditions: ["서울 강남구", "경력 3년↑", "대졸↑", "정규직"],
+                               sector: "홍보", posted: "26/12/05", deadline: "~ 12/31(목)")
+            + saraminCard(id: "2", title: "홍보", company: "B", conditions: ["경기 군포시", "경력 3년↑", "대졸↑", "정규직"],
+                          sector: "홍보", posted: "26/12/05", deadline: "~ 12/31(목)")
+        var provider = SaraminWebProvider()
+        provider.now = { day(2026, 12, 6) }
+        provider.fetchPage = { request in (Data(html.utf8), response(request.url!)) }
+        let query = JobSearchQuery(keywords: ["홍보"], regionCodes: ["101000"], maxResultsPerKeyword: 110, postedSince: nil)
+
+        let jobs = try await provider.fetch(query)
+
+        #expect(jobs.map(\.externalID) == ["1"])
+    }
+
+    @Test func regionMatching() {
+        let seoul: Set<String> = ["서울"]
+        #expect(Region.location("서울 강남구", matches: seoul))
+        #expect(Region.location("서울전체", matches: seoul))
+        #expect(!Region.location("경기 군포시", matches: seoul))
+        #expect(Region.location("", matches: seoul))
+        #expect(Region.location("경기 군포시", matches: []))
+        #expect(Region.names(forCodes: ["101000", "117000"]) == seoul)
+    }
+
     @Test func parsesCards() throws {
         let html = "<html><body>" + saraminCard(
             id: "55765947", title: "백엔드 개발자 (Kotlin &amp; Spring)", company: "(주)핀테크랩",
@@ -350,5 +375,37 @@ struct LinkImporterTests {
         #expect(job.title == "새 제목")
         #expect(job.isBookmarked)
         #expect(try context.fetchCount(FetchDescriptor<JobPosting>()) == 1)
+    }
+}
+
+
+// MARK: - 공고 상세 본문
+
+@Suite("공고 상세 본문")
+struct JobDetailFetcherTests {
+    @Test func bodyURLs() {
+        #expect(JobDetailFetcher.bodyURL(source: .saramin, externalID: "55777905")?.absoluteString
+                == "https://www.saramin.co.kr/zf_user/jobs/relay/view-detail?rec_idx=55777905")
+        #expect(JobDetailFetcher.bodyURL(source: .jobkorea, externalID: "50474171")?.absoluteString
+                == "https://www.jobkorea.co.kr/Recruit/GI_Read_Comt_Ifrm?Gno=50474171")
+        #expect(JobDetailFetcher.bodyURL(source: .manual, externalID: "1") == nil)
+        #expect(JobDetailFetcher.bodyURL(source: .saramin, externalID: "link-abc") == nil)
+    }
+
+    @Test func extractsTextAndDropsImageOnlyPages() {
+        let imageOnly = "<html><body><h1>채용공고 상세</h1><img src=\"https://pds.saramin.co.kr/a.png\"></body></html>"
+        #expect(JobDetailFetcher.extract(imageOnly) == nil)
+
+        let body = String(repeating: "보도자료 작성과 언론 대응을 맡습니다. ", count: 5)
+        let html = """
+        <html><head><style>.a{color:red}</style><script>var x = 1;</script></head>
+        <body><!-- <a class="devChargeEmail"> --><h1>채용공고 상세</h1><div>담당업무</div><p>\(body)</p>
+        <a>홈페이지 입사 지원하기</a></body></html>
+        """
+        let text = JobDetailFetcher.extract(html)
+        #expect(text?.hasPrefix("담당업무 보도자료 작성과") == true)
+        #expect(text?.contains("color") == false)
+        #expect(text?.contains("devChargeEmail") == false)
+        #expect(text?.contains("입사 지원하기") == false)
     }
 }

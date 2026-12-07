@@ -107,7 +107,9 @@ private actor CallLog {
     var summaries = 0
     var assessed: [String] = []
     var prepared: [String] = []
+    var details: [String] = []
     func summarized() { summaries += 1 }
+    func sawDetail(_ detail: String) { details.append(detail) }
     func prepared(_ title: String) { prepared.append(title) }
     func assessed(_ title: String) { assessed.append(title) }
 }
@@ -126,12 +128,27 @@ private struct StubAnalyzer: MatchAnalyzer {
     func assess(profile: String, job: JobSnapshot) async throws -> MatchAssessmentResult {
         if job.title == failingTitle { throw JobProviderError.server("모델 오류") }
         await log.assessed(job.title)
+        await log.sawDetail(job.detail)
         return MatchAssessmentResult(score: score, reasons: ["Kotlin 일치"], gaps: ["Kafka 확인"])
     }
 
     func prepare(profile: String, job: JobSnapshot) async throws -> ApplicationPrep {
         await log.prepared(job.title)
         return ApplicationPrep(keywords: ["Kotlin"], highlights: ["주문 API 개발"], questions: ["트래픽 대응 경험은?"], checks: ["Kafka 경험 확인"])
+    }
+}
+
+private actor FetchLog {
+    var count = 0
+    func fetched() { count += 1 }
+}
+
+private struct StubDetailFetcher: JobDetailFetching {
+    var text: String?
+    let log = FetchLog()
+    func detailText(source: JobSource, externalID: String) async throws -> String? {
+        await log.fetched()
+        return text
     }
 }
 
@@ -164,6 +181,8 @@ struct RecommendationEngineTests {
         let engine = RecommendationEngine()
         engine.analyzer = analyzer
         engine.defaults = defaults
+        engine.detailFetcher = nil
+        engine.detailDelay = .zero
         return engine
     }
 
@@ -188,7 +207,8 @@ struct RecommendationEngineTests {
         #expect(await analyzer.log.assessed == ["백엔드 개발자"])
         let ai = try #require(recs.first { $0.method == .ai })
         #expect(ai.job?.title == "백엔드 개발자")
-        #expect(ai.score == 88)
+        // AI 88점에 키워드 점수가 10% 섞인다
+        #expect((79...89).contains(ai.score))
         #expect(ai.reasons == "Kotlin 일치")
         let keyword = try #require(recs.first { $0.method == .keyword })
         #expect(keyword.reasons.hasPrefix("일치 키워드:"))
@@ -281,7 +301,7 @@ struct RecommendationEngineTests {
         addJob("백엔드 개발자", summary: "키워드: Kotlin, Spring Boot")
         let bookmarked = addJob("결제 서버", summary: "키워드: Kotlin, Spring")
         bookmarked.isBookmarked = true
-        let analyzer = StubAnalyzer(score: 60)
+        let analyzer = StubAnalyzer(score: 40)
         let engine = makeEngine(analyzer)
 
         await engine.analyze(in: context)
@@ -322,6 +342,49 @@ struct RecommendationEngineTests {
         try await engine.prepare(rec, in: context)
         #expect(rec.hasCurrentPrep)
         #expect(engine.preparing.isEmpty)
+    }
+
+    @Test func readsDetailPagesForAITargetsOnce() async throws {
+        context.insert(Resume(title: "백엔드", content: backendResume))
+        let job = addJob("백엔드 개발자", summary: "키워드: Kotlin, Spring Boot")
+        let analyzer = StubAnalyzer()
+        let engine = makeEngine(analyzer)
+        let fetcher = StubDetailFetcher(text: "담당업무: 결제 API 개발. 자격요건: Kotlin 3년 이상")
+        engine.detailFetcher = fetcher
+
+        await engine.analyze(in: context)
+
+        #expect(job.detailText.hasPrefix("담당업무"))
+        #expect(job.detailCheckedAt != nil)
+        #expect(await analyzer.log.details == [job.detailText])
+        #expect(engine.lastReport?.detailFetchedCount == 1)
+
+        // 다시 분석해도 상세 페이지를 또 읽거나 AI 분석을 반복하지 않는다
+        await engine.analyze(in: context)
+        #expect(await fetcher.log.count == 1)
+        #expect(await analyzer.log.assessed.count == 1)
+    }
+
+    @Test func skipsDetailPagesWhenPublicPagesAreOff() async throws {
+        context.insert(Resume(title: "백엔드", content: backendResume))
+        let job = addJob("백엔드 개발자", summary: "키워드: Kotlin, Spring Boot")
+        let engine = makeEngine(StubAnalyzer())
+        let fetcher = StubDetailFetcher(text: "본문")
+        engine.detailFetcher = fetcher
+        defaults.set(false, forKey: SearchSettings.webSourcesEnabledKey)
+
+        await engine.analyze(in: context)
+
+        #expect(job.detailCheckedAt == nil)
+        #expect(await fetcher.log.count == 0)
+    }
+
+    @Test func subScoresCombineAndBlendWithKeywords() {
+        #expect(MatchAssessment.combinedScore(roleFit: 10, skillFit: 10, conditionFit: 10) == 100)
+        #expect(MatchAssessment.combinedScore(roleFit: 9, skillFit: 6, conditionFit: 8) == 76)
+        #expect(MatchAssessment.combinedScore(roleFit: 12, skillFit: -1, conditionFit: 5) == 50)
+        #expect(RecommendationEngine.blendedScore(ai: 80, keyword: 20) == 74)
+        #expect(RecommendationEngine.blendedScore(ai: 80, keyword: 60) == 78)
     }
 
     @Test func prepKeywordsMustAppearInProfile() {

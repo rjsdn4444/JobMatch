@@ -12,6 +12,8 @@ struct AnalysisReport: Equatable {
     var errors: [String]
     /// 지원 준비를 미리 만든 공고 수
     var preparedCount: Int = 0
+    /// 상세 본문을 새로 읽은 공고 수
+    var detailFetchedCount: Int = 0
 }
 
 struct AnalyzerUnavailableError: LocalizedError {
@@ -24,7 +26,7 @@ struct AnalyzerUnavailableError: LocalizedError {
 /// 1. 모든 공고 × 모든 이력서를 키워드로 빠르게 점수 매김
 /// 2. 이력서마다 키워드 점수 상위 N개만 AI가 자세히 분석
 /// 3. 이력서·공고 내용이 그대로면 이미 끝난 AI 분석은 다시 하지 않음
-/// 4. 점수가 높거나 북마크한 공고는 지원 준비 체크리스트까지 미리 만듦
+/// 4. 점수 상위 공고와 북마크한 공고는 지원 준비 체크리스트까지 미리 만듦
 @Observable
 final class RecommendationEngine {
     /// 추천 목록에 보여줄 최소 점수
@@ -33,10 +35,14 @@ final class RecommendationEngine {
     static let minimumKeywordScoreForAI = 15
     static let aiLimitKey = "analysis.aiLimitPerResume"
     static let defaultAILimit = 20
-    /// 이 점수 이상이면 지원 준비를 미리 만든다 (북마크한 공고는 점수와 상관없이)
-    static let autoPrepMinimumScore = 70
+    /// 지원 준비는 추천 목록에 드는 공고(이 점수 이상) 중 상위 몇 건만 미리 만든다 (북마크한 공고는 점수와 상관없이)
+    static let autoPrepMinimumScore = minimumRecommendedScore
     /// 한 번 분석할 때 미리 만드는 지원 준비 수 (온디바이스 모델이 느려서 제한)
     static let autoPrepLimit = 5
+    /// 한 번 분석할 때 상세 페이지를 새로 읽는 공고 수
+    static let detailFetchLimit = 40
+    /// 점수 계산 방식이 바뀌면 올린다. 지문에 들어가서 기존 AI 분석을 한 번 다시 하게 한다.
+    static let analysisVersion = "2"
 
     private(set) var isAnalyzing = false
     /// AI 분석 진행 상황 (완료, 전체)
@@ -46,6 +52,9 @@ final class RecommendationEngine {
     private(set) var preparing: Set<PersistentIdentifier> = []
 
     var analyzer: any MatchAnalyzer = FoundationModelAnalyzer()
+    /// 상위 공고의 상세 본문을 읽는다. 개인용 공개 페이지 수집이 켜져 있을 때만 쓴다.
+    var detailFetcher: (any JobDetailFetching)? = JobDetailFetcher()
+    var detailDelay: Duration = WebPage.politeDelay
     var defaults: UserDefaults = .standard
 
     var aiLimitPerResume: Int {
@@ -77,7 +86,7 @@ final class RecommendationEngine {
 
         // 1단계: 키워드 점수
         var keywordScored = 0
-        var aiQueue: [(resume: Resume, recommendation: Recommendation)] = []
+        var aiQueue: [(resume: Resume, recommendation: Recommendation, keywordScore: Int)] = []
 
         for resume in resumes {
             var existing: [PersistentIdentifier: Recommendation] = [:]
@@ -88,7 +97,7 @@ final class RecommendationEngine {
 
             var candidates: [(recommendation: Recommendation, keywordScore: Int)] = []
             for job in jobs {
-                let fingerprint = Self.fingerprint(resume.content, job.analysisText)
+                let fingerprint = Self.fingerprint(for: resume, job: job)
                 let current = existing[job.persistentModelID]
 
                 // 내용이 그대로인 AI 분석은 유지
@@ -96,7 +105,7 @@ final class RecommendationEngine {
                     continue
                 }
 
-                let result = KeywordScorer.score(resumeText: resume.content, jobTitle: job.title, jobSummary: job.summary)
+                let result = KeywordScorer.score(resumeText: resume.content, jobTitle: job.title, jobSummary: job.keywordText)
                 keywordScored += 1
 
                 guard result.score > 0 || current != nil else { continue }
@@ -120,9 +129,38 @@ final class RecommendationEngine {
             let top = candidates
                 .sorted { $0.keywordScore > $1.keywordScore }
                 .prefix(aiLimitPerResume)
-            aiQueue += top.map { (resume, $0.recommendation) }
+            aiQueue += top.map { (resume, $0.recommendation, $0.keywordScore) }
         }
         try? context.save()
+
+        // 1.5단계: AI가 볼 공고는 상세 본문을 읽어 둔다
+        var detailFetched = 0
+        if analyzer.availability.isAvailable, let detailFetcher, SearchSettings.webSourcesEnabled(defaults: defaults) {
+            var seen = Set<PersistentIdentifier>()
+            let jobsToFetch = aiQueue.compactMap(\.recommendation.job)
+                .filter { $0.detailCheckedAt == nil && seen.insert($0.persistentModelID).inserted }
+                .prefix(Self.detailFetchLimit)
+            for (index, job) in jobsToFetch.enumerated() {
+                if index > 0 { try? await Task.sleep(for: detailDelay) }
+                do {
+                    if let text = try await detailFetcher.detailText(source: job.source, externalID: job.externalID) {
+                        job.detailText = text
+                        detailFetched += 1
+                    }
+                    job.detailCheckedAt = now
+                    // 본문이 바뀌었으니 곧 분석할 추천의 지문을 새로 맞춘다.
+                    // 이미 끝난 다른 이력서의 AI 분석은 그대로 두어 다음에 본문을 보고 다시 분석하게 한다.
+                    for recommendation in job.recommendations ?? [] where recommendation.method == .keyword {
+                        guard let resume = recommendation.resume else { continue }
+                        recommendation.inputFingerprint = Self.fingerprint(for: resume, job: job)
+                    }
+                } catch {
+                    // 읽지 못하면 검색 결과 정보만으로 분석한다. 다음 분석 때 다시 시도한다.
+                    continue
+                }
+            }
+            try? context.save()
+        }
 
         // 2단계: AI 상세 분석
         var aiAnalyzed = 0
@@ -146,7 +184,7 @@ final class RecommendationEngine {
                     }
 
                     let result = try await analyzer.assess(profile: profile, job: job.snapshot)
-                    item.recommendation.score = result.score
+                    item.recommendation.score = Self.blendedScore(ai: result.score, keyword: item.keywordScore)
                     item.recommendation.reasons = result.reasons.joined(separator: "\n")
                     item.recommendation.gaps = result.gaps.joined(separator: "\n")
                     item.recommendation.method = .ai
@@ -189,7 +227,8 @@ final class RecommendationEngine {
             aiAnalyzedCount: aiAnalyzed,
             aiUnavailableReason: unavailableReason,
             errors: errors,
-            preparedCount: prepared
+            preparedCount: prepared,
+            detailFetchedCount: detailFetched
         )
     }
 
@@ -238,6 +277,16 @@ final class RecommendationEngine {
         resume.profileSummary = profile
         resume.profileFingerprint = fingerprint
         return profile
+    }
+
+    static func fingerprint(for resume: Resume, job: JobPosting) -> String {
+        fingerprint(resume.content, job.analysisText, analysisVersion)
+    }
+
+    /// AI 점수에 키워드 점수를 조금 섞는다. AI 점수가 같은 공고끼리도 순위가 갈리게 한다.
+    nonisolated static func blendedScore(ai: Int, keyword: Int) -> Int {
+        let value = Double(min(100, max(0, ai))) * 0.9 + Double(min(100, max(0, keyword))) * 0.1
+        return Int(value.rounded())
     }
 
     /// 실행할 때마다 같은 값이 나오는 내용 지문 (Swift의 hashValue는 실행마다 달라서 쓰지 않는다)

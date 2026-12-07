@@ -70,6 +70,18 @@ nonisolated struct Region: Identifiable, Hashable, Sendable {
     let name: String
     var id: String { code }
 
+    /// 선택한 지역 코드의 이름들 (전국은 조건 없음이라 뺀다)
+    static func names(forCodes codes: [String]) -> Set<String> {
+        Set(codes.compactMap { code in all.first { $0.code == code }?.name }).subtracting(["전국"])
+    }
+
+    /// 근무지가 선택한 지역에 속하는지. 지역을 고르지 않았거나 근무지를 모르면 통과시킨다.
+    static func location(_ location: String, matches names: Set<String>) -> Bool {
+        let trimmed = location.trimmingCharacters(in: .whitespaces)
+        guard !names.isEmpty, !trimmed.isEmpty else { return true }
+        return names.contains { trimmed.hasPrefix($0) }
+    }
+
     static let all: [Region] = [
         Region(code: "101000", name: "서울"),
         Region(code: "102000", name: "경기"),

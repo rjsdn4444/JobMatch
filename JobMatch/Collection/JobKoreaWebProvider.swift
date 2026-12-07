@@ -16,8 +16,7 @@ nonisolated struct JobKoreaWebProvider: JobProvider {
         guard !query.keywords.isEmpty else {
             throw JobProviderError.badRequest("공개 페이지 수집은 키워드가 하나 이상 있어야 해요.")
         }
-        let regionNames = Set(query.regionCodes.compactMap { code in Region.all.first { $0.code == code }?.name })
-            .subtracting(["전국"])
+        let regionNames = Region.names(forCodes: query.regionCodes)
 
         var results: [String: FetchedJob] = [:]
         for (index, keyword) in query.keywords.enumerated() {
@@ -28,7 +27,7 @@ nonisolated struct JobKoreaWebProvider: JobProvider {
             }
             for job in jobs.prefix(query.maxResultsPerKeyword) where results[job.externalID] == nil {
                 // 잡코리아 검색 주소에는 지역 조건을 넣지 않으므로 근무지 글자로 거른다
-                if !regionNames.isEmpty, !regionNames.contains(where: { job.location.hasPrefix($0) }) { continue }
+                if !Region.location(job.location, matches: regionNames) { continue }
                 results[job.externalID] = job
             }
         }

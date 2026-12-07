@@ -19,6 +19,10 @@ final class JobPosting {
     var salaryText: String = ""
     var summary: String = ""
     var urlString: String = ""
+    /// 공고 상세 페이지 본문 (분석에 쓰려고 상위 공고만 읽어 둔다. 이미지로만 된 공고는 비어 있다)
+    var detailText: String = ""
+    /// 상세 페이지를 읽어 본 시각 (본문이 없어도 다시 읽지 않기 위해)
+    var detailCheckedAt: Date?
 
     var postedAt: Date?
     var deadline: Date?
@@ -81,7 +85,12 @@ final class JobPosting {
 
     /// 분석 입력으로 쓰는 공고 내용 (바뀌면 다시 분석)
     var analysisText: String {
-        [title, company, experienceLevel, employmentType, location, summary].joined(separator: "\n")
+        [title, company, experienceLevel, employmentType, location, summary, detailText].joined(separator: "\n")
+    }
+
+    /// 키워드 점수에 쓰는 공고 글 (요약 + 상세 본문)
+    var keywordText: String {
+        detailText.isEmpty ? summary : summary + "\n" + detailText
     }
 
     var snapshot: JobSnapshot {
@@ -91,7 +100,8 @@ final class JobPosting {
             location: location,
             employmentType: employmentType,
             experienceLevel: experienceLevel,
-            summary: summary
+            summary: summary,
+            detail: detailText
         )
     }
 }

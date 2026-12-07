@@ -18,6 +18,7 @@ nonisolated struct SaraminWebProvider: JobProvider {
         guard !query.keywords.isEmpty else {
             throw JobProviderError.badRequest("공개 페이지 수집은 키워드가 하나 이상 있어야 해요.")
         }
+        let regionNames = Region.names(forCodes: query.regionCodes)
         var results: [String: FetchedJob] = [:]
         for (index, keyword) in query.keywords.enumerated() {
             if index > 0 { try await Task.sleep(for: WebPage.politeDelay) }
@@ -27,6 +28,8 @@ nonisolated struct SaraminWebProvider: JobProvider {
                 throw JobProviderError.server("사람인 검색 페이지 형식이 바뀐 것 같아요.")
             }
             for job in jobs.prefix(query.maxResultsPerKeyword) where results[job.externalID] == nil {
+                // 검색 조건에 지역을 넣어도 다른 지역 근무 공고가 섞여 나와서 한 번 더 거른다
+                if !Region.location(job.location, matches: regionNames) { continue }
                 results[job.externalID] = job
             }
         }

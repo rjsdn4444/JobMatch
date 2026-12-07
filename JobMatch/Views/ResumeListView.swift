@@ -9,6 +9,7 @@ struct ResumeListView: View {
     @State private var isImporting = false
     @State private var isDropTargeted = false
     @State private var importMessage: ImportMessage?
+    @State private var resumeToDelete: Resume?
 
     var body: some View {
         List {
@@ -16,8 +17,25 @@ struct ResumeListView: View {
                 NavigationLink(value: resume) {
                     ResumeRow(resume: resume)
                 }
+                .contextMenu {
+                    Button("삭제", systemImage: "trash", role: .destructive) {
+                        resumeToDelete = resume
+                    }
+                }
             }
             .onDelete(perform: delete)
+        }
+        .confirmationDialog(
+            "‘\(resumeToDelete?.title ?? "")’ 이력서를 지울까요?",
+            isPresented: Binding(get: { resumeToDelete != nil }, set: { if !$0 { resumeToDelete = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("삭제", role: .destructive) {
+                if let resumeToDelete { modelContext.delete(resumeToDelete) }
+                resumeToDelete = nil
+            }
+        } message: {
+            Text("이 이력서로 매긴 추천 점수와 지원 준비도 함께 지워지고, iCloud로 연결된 다른 기기에서도 지워져요.")
         }
         .navigationDestination(for: Resume.self) { resume in
             ResumeEditorView(resume: resume)

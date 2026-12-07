@@ -202,6 +202,7 @@ struct StatusBar: View {
             }
             lines.append(Line(
                 text: "\(time) 분석 · 키워드 비교 \(report.keywordScoredCount)건 · AI 분석 \(report.aiAnalyzedCount)건"
+                    + (report.detailFetchedCount > 0 ? " · 상세 \(report.detailFetchedCount)건" : "")
                     + (report.preparedCount > 0 ? " · 지원 준비 \(report.preparedCount)건" : ""),
                 icon: report.errors.isEmpty ? "sparkles" : "exclamationmark.triangle",
                 isWarning: !report.errors.isEmpty,

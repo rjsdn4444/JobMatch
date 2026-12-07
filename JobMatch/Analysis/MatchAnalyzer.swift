@@ -9,6 +9,8 @@ nonisolated struct JobSnapshot: Sendable, Equatable {
     var employmentType: String = ""
     var experienceLevel: String = ""
     var summary: String = ""
+    /// 상세 페이지 본문 (있을 때만)
+    var detail: String = ""
 }
 
 nonisolated struct MatchAssessmentResult: Sendable, Equatable {
@@ -77,14 +79,28 @@ nonisolated struct ResumeProfile {
 
 @Generable
 nonisolated struct MatchAssessment {
-    @Guide(description: "지원자가 이 공고에 얼마나 적합한지 0~100점", .range(0...100))
-    var score: Int
+    @Guide(description: "직무 일치도 0~10. 공고 직무와 지원자가 해 온 직무가 같으면 9~10, 가까우면 5~8, 다르면 0~3", .range(0...10))
+    var roleFit: Int
+
+    @Guide(description: "업무·역량 일치도 0~10. 공고의 담당업무와 자격요건 중 지원자 경험으로 증명되는 비율. 대부분이면 8~10, 절반이면 5, 거의 없으면 0~2", .range(0...10))
+    var skillFit: Int
+
+    @Guide(description: "조건 충족도 0~10. 경력 연차·고용 형태·학력·우대사항 등. 이미 계산된 경력 판정을 그대로 따른다", .range(0...10))
+    var conditionFit: Int
 
     @Guide(description: "지원자에게 유리한 근거만. 지원자 경험과 공고 요구가 겹치는 부분을 한 문장씩", .maximumCount(3))
     var reasons: [String]
 
     @Guide(description: "부족한 점, 조건 미달, 지원 전에 확인할 점을 한 문장씩. 서로 다른 내용만", .maximumCount(2))
     var gaps: [String]
+
+    /// 세 항목을 0~100점으로 합친다 (직무 40%, 업무·역량 40%, 조건 20%)
+    var score: Int { Self.combinedScore(roleFit: roleFit, skillFit: skillFit, conditionFit: conditionFit) }
+
+    static func combinedScore(roleFit: Int, skillFit: Int, conditionFit: Int) -> Int {
+        let clamp = { (value: Int) in min(10, max(0, value)) }
+        return clamp(roleFit) * 4 + clamp(skillFit) * 4 + clamp(conditionFit) * 2
+    }
 }
 
 @Generable
@@ -105,6 +121,8 @@ nonisolated struct ApplicationPrepDraft {
 nonisolated struct FoundationModelAnalyzer: MatchAnalyzer {
     /// 온디바이스 모델은 한 번에 넣을 수 있는 글 길이가 짧아서 이력서를 잘라서 넣는다.
     static let maxResumeCharacters = 3000
+    /// 공고 상세 본문은 앞부분만 넣는다 (담당업무·자격요건이 대개 앞에 있다)
+    static let maxDetailCharacters = 1500
 
     var availability: AnalyzerAvailability {
         switch SystemLanguageModel.default.availability {
@@ -161,12 +179,12 @@ nonisolated struct FoundationModelAnalyzer: MatchAnalyzer {
 
     private func generateAssessment(profile: String, job: JobSnapshot, verdict: ExperienceCheck.Verdict) async throws -> MatchAssessmentResult {
         let session = LanguageModelSession(instructions: """
-            너는 채용 적합도를 평가하는 커리어 코치다. 지원자 프로필과 채용공고를 비교해 0~100점으로 평가한다.
-            점수 기준:
-            - 직무가 같고 핵심 기술 대부분이 겹치면 70~95점
-            - 직무는 같지만 핵심 기술이 일부만 겹치면 50~70점
-            - 공고의 최소 경력 연차보다 지원자 경력이 2년 이상 부족하면 다른 조건이 좋아도 50점 이하
-            - 직무 자체가 다르면 30점 이하
+            너는 채용 적합도를 평가하는 커리어 코치다. 지원자 프로필과 채용공고를 비교해 세 항목을 각각 0~10점으로 매긴다.
+            - roleFit: 직무 일치도
+            - skillFit: 공고의 담당업무·자격요건 중 지원자 경험으로 증명되는 정도
+            - conditionFit: 경력 연차·고용 형태·학력 등 조건 충족도
+            공고마다 다르게 판단한다. 상세 본문에 적힌 담당업무와 자격요건을 하나씩 지원자 경험과 대조하고, \
+            확인되지 않는 요구가 많을수록 skillFit을 낮춘다. 모든 공고에 같은 점수를 주지 않는다.
             reasons에는 지원자에게 유리한 근거만 쓴다. 유리한 근거가 없으면 빈 배열로 둔다.
             부족한 점, 조건 미달, 확인할 점은 gaps에만 쓰고, 같은 내용을 두 번 쓰지 않는다.
             공고 정보가 짧으면 직무명과 키워드를 중심으로 판단하고, 근거 없는 내용은 만들지 않는다.
@@ -224,8 +242,9 @@ nonisolated struct FoundationModelAnalyzer: MatchAnalyzer {
         경력 조건 판정(이미 계산된 결과이니 그대로 따를 것): \(verdict.promptText)
         고용 형태: \(job.employmentType.isEmpty ? "정보 없음" : job.employmentType)
         지역: \(job.location.isEmpty ? "정보 없음" : job.location)
-        상세:
-        \(job.summary.isEmpty ? "정보 없음" : String(job.summary.prefix(800)))
+        요약:
+        \(job.summary.isEmpty ? "정보 없음" : String(job.summary.prefix(600)))
+        \(job.detail.isEmpty ? "" : "상세 본문:\n" + String(job.detail.prefix(Self.maxDetailCharacters)))
         """
     }
 
