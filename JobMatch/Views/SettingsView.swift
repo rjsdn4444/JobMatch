@@ -5,7 +5,7 @@ struct SettingsView: View {
     @AppStorage(SearchSettings.regionCodesKey) private var regionCodes = ""
     @AppStorage(SearchSettings.maxResultsKey) private var maxResults = SearchSettings.defaultMaxResults
     @AppStorage(RecommendationEngine.aiLimitKey) private var aiLimit = RecommendationEngine.defaultAILimit
-    @AppStorage(SearchSettings.webSourcesEnabledKey) private var webSourcesEnabled = false
+    @AppStorage(SearchSettings.webSourcesEnabledKey) private var webSourcesEnabled = true
 
     @State private var saraminKey = ""
     @State private var connectionStatus: ConnectionStatus = .idle
@@ -17,28 +17,6 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                // 암호 자동 완성이 뜨지 않도록 textContentType은 지정하지 않는다.
-                SecureField("Access Key", text: $saraminKey)
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .autocorrectionDisabled()
-                HStack {
-                    Button("연결 테스트", action: testConnection)
-                        .disabled(saraminKey.isEmpty || connectionStatus == .testing)
-                    Spacer()
-                    connectionStatusView
-                }
-            } header: {
-                Text("사람인 API")
-            } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("키는 이 기기의 키체인에만 저장돼요.")
-                    Link("사람인 오픈 API에서 키 발급받기", destination: URL(string: "https://oapi.saramin.co.kr/")!)
-                }
-            }
-
             Section {
                 TextField("키워드", text: $keywords, prompt: Text("예: 백엔드, Kotlin, Spring"), axis: .vertical)
                     .lineLimit(1...4)
@@ -64,9 +42,31 @@ struct SettingsView: View {
             } header: {
                 Text("공개 페이지 수집 (개인용)")
             } footer: {
-                Text("로그인 없이 누구나 보는 검색 결과만 키워드당 1페이지씩(사람인 40건, 잡코리아 20건) 천천히 읽어요. 사이트 약관상 자동 수집이 제한될 수 있어 개인 조회 용도로만 쓰고, 정식 출시 빌드에는 넣지 않아요. 사람인 API 키가 있으면 사람인은 API로 가져와요.")
+                Text("로그인 없이 누구나 보는 검색 결과만 키워드당 1페이지씩(사람인 40건, 잡코리아 20건) 천천히 읽어요. 사이트 약관상 자동 수집이 제한될 수 있어 개인 조회 용도로만 쓰고, 정식 출시 빌드에는 넣지 않아요.")
             }
             #endif
+
+            Section {
+                // 암호 자동 완성이 뜨지 않도록 textContentType은 지정하지 않는다.
+                SecureField("Access Key", text: $saraminKey)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .autocorrectionDisabled()
+                HStack {
+                    Button("연결 테스트", action: testConnection)
+                        .disabled(saraminKey.isEmpty || connectionStatus == .testing)
+                    Spacer()
+                    connectionStatusView
+                }
+            } header: {
+                Text("사람인 API (선택)")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("키가 있으면 사람인은 API로 가져와요. 키는 이 기기의 키체인에만 저장돼요.")
+                    Link("사람인 오픈 API에서 키 발급받기", destination: URL(string: "https://oapi.saramin.co.kr/")!)
+                }
+            }
 
             Section {
                 LabeledContent("Apple 온디바이스 AI") {

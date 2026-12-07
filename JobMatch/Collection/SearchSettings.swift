@@ -19,7 +19,8 @@ nonisolated enum SearchSettings {
     }
 
     static func webSourcesEnabled(defaults: UserDefaults = .standard) -> Bool {
-        webSourcesAvailable && defaults.bool(forKey: webSourcesEnabledKey)
+        // 개인용 빌드에서는 기본으로 켠다 (사람인 API 키를 기대하지 않는다)
+        webSourcesAvailable && (defaults.object(forKey: webSourcesEnabledKey) as? Bool ?? true)
     }
 
     static let defaultMaxResults = 110

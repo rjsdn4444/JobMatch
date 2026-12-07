@@ -218,6 +218,15 @@ struct JobKoreaWebProviderTests {
 
 @Suite("수집 출처 선택")
 struct ProviderSelectionTests {
+    @Test func webSourcesAreOnByDefaultInPersonalBuilds() throws {
+        let name = "ProviderSelectionTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(SearchSettings.webSourcesEnabled(defaults: defaults) == SearchSettings.webSourcesAvailable)
+        defaults.set(false, forKey: SearchSettings.webSourcesEnabledKey)
+        #expect(!SearchSettings.webSourcesEnabled(defaults: defaults))
+    }
+
     @Test func apiKeyWinsForSaraminAndWebAddsJobKorea() {
         let result = JobCollector.providers(saraminKey: "key", webSourcesEnabled: true)
         #expect(result.providers.map { String(describing: type(of: $0)) } == ["SaraminProvider", "JobKoreaWebProvider"])
